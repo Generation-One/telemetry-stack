@@ -5,3 +5,95 @@ scrape_configs:
   - job_name: 'otel-collector'
     static_configs:
       - targets: ['otel-collector:8889']
+
+  # Local's live probes (T-1210 live alerts, Dec 2026). Each target is probed once a minute
+  # through the blackbox exporter; Grafana alerts on probe_success (grafana/provisioning/alerting).
+  # To add a target: add its URL under the right module and box below, then reload Prometheus
+  # (README: "Live probes and alerts").
+  - job_name: 'local-probes'
+    scrape_interval: 60s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    static_configs:
+      # Route server: a real route request.
+      - labels: { module: osrm_route, box: osrm-mt-1, kind: route-server }
+        targets:
+          - 'https://osrm.mt.generation.one/route/v1/driving/14.5146,35.8989;14.5016,35.9122?overview=false'
+
+      # Front doors: each live box's Traefik and Zitadel answering.
+      - labels: { module: http_2xx, kind: front-door }
+        targets:
+          - https://srv1.generation.one/debug/healthz
+          - https://srv2.generation.one/debug/healthz
+          - https://apt2.the-local.one/debug/healthz
+          - https://apt3.the-local.one/debug/healthz
+          - https://apt4.the-local.one/debug/healthz
+          - https://fogbox-cmt.generation.one/debug/healthz
+          - https://fogbox-afl.the-local.one/debug/healthz
+          - https://osrm-mt-1.generation.one/debug/healthz
+
+      # srv2's shared services (2.x: no /health/ready yet; switch to it when 3.x is live).
+      - labels: { module: http_2xx, box: srv2, kind: noc }
+        targets: [https://noc.generation.one/openapi/schema.json]
+      - labels: { module: http_2xx, box: srv2, kind: search }
+        targets: [https://search.the-local.one/openapi/schema.json]
+      - labels: { module: http_2xx, box: srv2, kind: dsp-coop }
+        targets: [https://dsp-mt.generation.one/api/discovery/staleness]
+      - labels: { module: http_2xx, box: srv2, kind: merchant-coop }
+        targets: [https://merchant-mt.generation.one/api/discovery/staleness]
+
+      # DSPs.
+      - labels: { module: health_status, box: cmt, kind: dsp }
+        targets:
+          - https://cmt.generation.one/api/health/status
+          - https://stl.the-local.one/api/health/status
+      - labels: { module: health_status, box: afl, kind: dsp }
+        targets:
+          - https://afl.the-local.one/api/health/status
+      - labels: { module: health_status, box: apt2, kind: dsp }
+        targets:
+          - https://chinatown.apt2.the-local.one/dsp/api/health/status
+          - https://foodcoop.apt2.the-local.one/dsp/api/health/status
+
+      # Merchant Hubs, one per restaurant.
+      - labels: { module: health_status, box: apt2, kind: merchant-hub }
+        targets:
+          - https://chinatown.apt2.the-local.one/merchant/api/health/status
+          - https://crazychicken.apt2.the-local.one/merchant/api/health/status
+          - https://dbox.apt2.the-local.one/merchant/api/health/status
+          - https://local.eatmeimfamous.com/merchant/api/health/status
+          - https://foodcoop.apt2.the-local.one/merchant/api/health/status
+          - https://hbbs.apt2.the-local.one/merchant/api/health/status
+          - https://tastytrailer.apt2.the-local.one/merchant/api/health/status
+      - labels: { module: health_status, box: apt3, kind: merchant-hub }
+        targets:
+          - https://alaturca.apt3.the-local.one/merchant/api/health/status
+          - https://bbowl.apt3.the-local.one/merchant/api/health/status
+          - https://boxd.apt3.the-local.one/merchant/api/health/status
+          - https://cfc.apt3.the-local.one/merchant/api/health/status
+          - https://opamfusion.apt3.the-local.one/merchant/api/health/status
+          - https://opatogo.apt3.the-local.one/merchant/api/health/status
+          - https://tikka.apt3.the-local.one/merchant/api/health/status
+      - labels: { module: health_status, box: apt4, kind: merchant-hub }
+        targets:
+          - https://downtown.apt4.the-local.one/merchant/api/health/status
+          - https://harmony.apt4.the-local.one/merchant/api/health/status
+          - https://hickoryjoe.apt4.the-local.one/merchant/api/health/status
+          - https://palino.apt4.the-local.one/merchant/api/health/status
+          - https://panku.apt4.the-local.one/merchant/api/health/status
+          - https://rhs.apt4.the-local.one/merchant/api/health/status
+          - https://rjb.apt4.the-local.one/merchant/api/health/status
+    relabel_configs:
+      # Front doors carry no box label above: take it from the host name.
+      - source_labels: [box, __address__]
+        regex: ';https://(?:fogbox-)?([a-z0-9-]+)\..*'
+        target_label: box
+        replacement: '$1'
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
