@@ -1,0 +1,34 @@
+# Blackbox exporter modules for Local's live probes (T-1210 live alerts, Dec 2026).
+# Prometheus calls the exporter once a minute per target (job "local-probes" in prometheus.yml);
+# Grafana's "Local live alerts" rules fire when probe_success stays 0 for 3 minutes.
+modules:
+  # A plain front door or health route: any 2xx counts as up.
+  http_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      follow_redirects: false
+      valid_status_codes: [200]
+
+  # Local's route server: a real Malta route must come back with "code":"Ok".
+  osrm_route:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp:
+        - '"code":"Ok"'
+
+  # Merchant Hub and DSP (2.x and 3.x): /api/health/status answers 200 with a JSON
+  # "overallStatus" while the app and its database are up. Degraded or Unhealthy
+  # (e.g. no co-op online) still counts as up here: this probe is "is it answering".
+  health_status:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp:
+        - '"overallStatus"'

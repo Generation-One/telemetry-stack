@@ -73,6 +73,35 @@ services:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.retention.time=2d'
 
+  # Local's live probes (T-1210, Dec 2026): Prometheus job "local-probes" calls this once a
+  # minute per target. Internal only, no published port.
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.30.0
+    container_name: blackbox-exporter
+    command:
+      - '--config.file=/etc/blackbox/blackbox.yml'
+    volumes:
+      - ./blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    mem_limit: 128m
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Placeholder alert receiver until the Arc webhook exists: busybox httpd (from the
+  # Prometheus image already on the box) logs each Grafana webhook call. Internal only.
+  alert-sink:
+    image: prom/prometheus
+    container_name: alert-sink
+    entrypoint: ["/bin/httpd", "-f", "-v", "-p", "8080", "-h", "/www"]
+    volumes:
+      - ./alert-sink/www:/www:ro
+    mem_limit: 32m
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
   loki:
     image: grafana/loki:latest
     container_name: loki
