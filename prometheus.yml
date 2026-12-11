@@ -22,11 +22,11 @@ scrape_configs:
 
       # The watcher's heartbeat (T-1211): 200 while the timer on osrm-mt-1 that watches this stack has
       # reported within 10 minutes, 503 if it has gone quiet. So if the watcher dies, this alerts.
-      # DISABLED until the watcher is installed on osrm-mt-1 (watch-observability/install.sh): until it
-      # runs, nothing sends the heartbeat and this target would page after the 15 minutes' grace.
-      # To switch on: remove the leading '# ' from the two target lines below, write prometheus.yml in place, HUP.
-      # - labels: { module: http_2xx, box: observability, kind: watcher-heartbeat }
-      #   targets: ['http://watch-status:8080/cgi-bin/heartbeat']
+      # ON since 11 Dec 2026 15:30 (the watcher was installed on osrm-mt-1 the same day). To switch it off
+      # (for example while the watcher is being reinstalled): comment out the two lines below, write
+      # prometheus.yml in place, HUP. Left on with no watcher, it pages after the 15 minutes' grace.
+      - labels: { module: http_2xx, box: observability, kind: watcher-heartbeat }
+        targets: ['http://watch-status:8080/cgi-bin/heartbeat']
 
       # Front doors: each live box's Traefik and Zitadel answering.
       - labels: { module: http_2xx, kind: front-door }
