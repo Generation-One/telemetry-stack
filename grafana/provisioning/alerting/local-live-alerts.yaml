@@ -41,6 +41,119 @@ groups:
           description: 'Probed once a minute from observability.generation.one (module {{ $labels.module }}); down for 3 minutes or more. Local Ops fixes it.'
         isPaused: false
 
+  # ---- Step 2 (T-1211, 11 Dec 2026): alerts that READ health, and the test box ------------------------------
+  - orgId: 1
+    name: local-health
+    folder: Local live alerts
+    interval: 1m
+    rules:
+      # A Merchant Hub's or DSP's /api/health/status answers 200 even when its body says Unhealthy. Job
+      # "local-health" (prometheus.yml) probes every live Hub and DSP through modules that fail on
+      # "overallStatus":"Unhealthy" (blackbox/blackbox.yml), minus the silences listed there by check name.
+      # probe_failed_due_to_cel is 1 exactly when that happened, so a service that is simply down does NOT fire
+      # this rule (the rule "Local service not answering" above has it). 15 minutes, severity warning: a slow
+      # start or a co-op briefly offline must not wake anyone.
+      - uid: local-service-unhealthy
+        title: Local service reports Unhealthy
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'probe_failed_due_to_cel{job="local-health"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 15m
+        # Prometheus empty or unreachable: the rule "Local service not answering" and the watcher cover that.
+        noDataState: OK
+        execErrState: OK
+        labels:
+          team: local-platform
+          severity: warning
+        annotations:
+          summary: '{{ $labels.kind }} on {{ $labels.box }} reports Unhealthy: {{ $labels.instance }}'
+          description: 'Its health route says overallStatus Unhealthy for 15 minutes or more. Read the body (curl the instance) to see which check fails. Known, accepted reasons are silenced by check name in blackbox/blackbox.yml; this is something else. Local Ops looks.'
+        isPaused: false
+
+  # The test box (dev1). Same contact point, but its alerts repeat only every 24 hours (see the policy below),
+  # because tests break it on purpose. "test box" is in both titles so nobody mistakes it for a live service.
+  - orgId: 1
+    name: local-test-box
+    folder: Local live alerts
+    interval: 1m
+    rules:
+      - uid: local-testbox-down
+        title: Local test box (dev1) service not answering
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'probe_success{job="dev1-probes"} or on(instance) (0 * up{job="dev1-probes"})'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        # 5 minutes, not 3: Radiate deploys to dev1 all the time and a restart takes about a minute.
+        for: 5m
+        noDataState: OK
+        execErrState: OK
+        labels:
+          team: local-platform
+          env: test
+          severity: warning
+        annotations:
+          summary: 'TEST BOX (dev1): {{ $labels.kind }} is not answering: {{ $labels.instance }}'
+          description: 'The test box, not a live service. Probed once a minute from observability.generation.one; down for 5 minutes or more.'
+        isPaused: false
+
+      - uid: local-testbox-unhealthy
+        title: Local test box (dev1) service reports Unhealthy
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'probe_failed_due_to_cel{job="dev1-health"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 15m
+        noDataState: OK
+        execErrState: OK
+        labels:
+          team: local-platform
+          env: test
+          severity: warning
+        annotations:
+          summary: 'TEST BOX (dev1): {{ $labels.kind }} reports Unhealthy: {{ $labels.instance }}'
+          description: 'The test box, not a live service. Its health route says overallStatus Unhealthy for 15 minutes or more. Known reasons are silenced by check name in blackbox/blackbox.yml.'
+        isPaused: false
+
 contactPoints:
   - orgId: 1
     name: local-platform-lead
@@ -60,6 +173,15 @@ policies:
     receiver: grafana-default-email
     group_by: ['grafana_folder', 'alertname']
     routes:
+      # The test box first (first match wins): same contact point, repeats once a day, not every 4 hours.
+      - receiver: local-platform-lead
+        object_matchers:
+          - ['team', '=', 'local-platform']
+          - ['env', '=', 'test']
+        group_by: ['alertname', 'instance']
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 24h
       - receiver: local-platform-lead
         object_matchers:
           - ['team', '=', 'local-platform']

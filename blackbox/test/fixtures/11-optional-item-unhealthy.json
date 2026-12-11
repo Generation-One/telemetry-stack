@@ -1,0 +1,1 @@
+{"overallStatus":"Degraded","allRequiredHealthy":true,"items":[{"id":"CERTIFICATE_STORE","name":"x","isRequired":false,"status":"Unhealthy","errorCode":"CERT_EXPIRED"}]}

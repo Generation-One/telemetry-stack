@@ -1,0 +1,1 @@
+{"overallStatus":"Unhealthy","allRequiredHealthy":false,"items":[{"id":"COOP_SUBSCRIBED","name":"x","description":"x","isRequired":true,"status":"Unhealthy","statusMessage":"No active merchant coop subscriptions","errorCode":"COOP_NONE_ACTIVE"}]}

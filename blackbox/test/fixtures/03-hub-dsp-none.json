@@ -1,0 +1,1 @@
+{"overallStatus":"Unhealthy","allRequiredHealthy":false,"items":[{"id":"SELLER_EXISTS","name":"x","description":"x","isRequired":true,"status":"Healthy"},{"id":"DSP_AUTH_CHECK","name":"x","description":"x","isRequired":true,"status":"Unhealthy","statusMessage":"No DSP entries configured","errorCode":"DSP_NONE_CONFIGURED"}]}

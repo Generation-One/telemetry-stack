@@ -32,3 +32,77 @@ modules:
       valid_status_codes: [200]
       fail_if_body_not_matches_regexp:
         - '"overallStatus"'
+
+  # ---- Health-reading modules (T-1211 step 2, Dec 2026) --------------------------------------------
+  # Used only by the jobs "local-health" and "local-test-health" (prometheus.yml). They fail a probe when a
+  # Merchant Hub's or DSP's /api/health/status says "overallStatus":"Unhealthy" (that route answers 200
+  # either way). A known, accepted reason is silenced BY CHECK NAME AND REASON CODE, on named targets only,
+  # with a date: any other Unhealthy required check on that target still fails. Silences are facts about a
+  # live restaurant, not about alerting: the Merchant lead says when one comes off.
+  # Items that are not required never fail a probe (they never make the overall status Unhealthy).
+  # A body that is not JSON, or has no overallStatus, fails too. The tests (blackbox/test/) pin each case.
+
+  # No silences: Unhealthy is Unhealthy.
+  health_strict:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        body.overallStatus == "Unhealthy"
+
+  # Silenced 11 Dec 2026: DSP_AUTH_CHECK with reason DSP_NONE_CONFIGURED ("No DSP entries configured").
+  # The Hub has no DSP entry yet. Targets: 11 Hubs (list in prometheus.yml, job local-health).
+  health_hub_dsp_none:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        body.overallStatus == "Unhealthy" &&
+        (!has(body.items) || body.items.exists(i,
+          (!has(i.isRequired) || i.isRequired) && i.status == "Unhealthy" &&
+          !(i.id == "DSP_AUTH_CHECK" && has(i.errorCode) && i.errorCode == "DSP_NONE_CONFIGURED")))
+
+  # Silenced 11 Dec 2026: the above, and COOP_SUBSCRIBED with reason COOP_NONE_ACTIVE ("No active merchant
+  # coop subscriptions"). Targets: Hubs opamfusion (apt3) and rhs (apt4) only.
+  health_hub_dsp_none_coop_none:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        body.overallStatus == "Unhealthy" &&
+        (!has(body.items) || body.items.exists(i,
+          (!has(i.isRequired) || i.isRequired) && i.status == "Unhealthy" &&
+          !((i.id == "DSP_AUTH_CHECK" && has(i.errorCode) && i.errorCode == "DSP_NONE_CONFIGURED") ||
+            (i.id == "COOP_SUBSCRIBED" && has(i.errorCode) && i.errorCode == "COOP_NONE_ACTIVE"))))
+
+  # Silenced 11 Dec 2026: COOP_SUBSCRIBED with reason COOP_NONE_CONFIGURED ("No cooperatives configured") and
+  # CUSTOMER_ENABLED with reason CUSTOMER_NONE_ENABLED ("No enabled customers"): a DSP with no co-op entry and
+  # no customers yet. Targets: the DSPs chinatown and foodcoop (apt2), and dev1b's DSP on the test box.
+  health_dsp_empty:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        body.overallStatus == "Unhealthy" &&
+        (!has(body.items) || body.items.exists(i,
+          (!has(i.isRequired) || i.isRequired) && i.status == "Unhealthy" &&
+          !((i.id == "COOP_SUBSCRIBED" && has(i.errorCode) && i.errorCode == "COOP_NONE_CONFIGURED") ||
+            (i.id == "CUSTOMER_ENABLED" && has(i.errorCode) && i.errorCode == "CUSTOMER_NONE_ENABLED"))))
+
+  # 3.x services' readiness route (a 503 there means not ready). Used for the test box's NOC and co-ops.
+  health_ready:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp:
+        - '"status":"ready"'
