@@ -114,7 +114,7 @@ services:
       - -c
       - date +%s > /tmp/started; exec /bin/httpd -f -v -p 8080 -c /httpd.conf -h /www
     ports:
-      - "3216:8080"
+      - "0.0.0.0:3216:8080"   # IPv4 only: over IPv6 Docker shows every client as the network gateway (172.19.0.1), which the access list lets in
     volumes:
       - ./watch-status/www:/www:ro
       - ./watch-status/httpd.conf:/httpd.conf:ro
