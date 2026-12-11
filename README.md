@@ -155,7 +155,7 @@ The `nginx/` directory contains the reverse proxy configs for all services:
 
 Added December 2026, after Local's route server was down for five months with nobody told.
 
-- **Probes:** `blackbox-exporter` (internal, no port). Prometheus job `local-probes` in `prometheus.yml` sends each target once a minute: the route server (a real Malta route that must return `"code":"Ok"`), each live box's front door (`/debug/healthz`), srv2's shared services (NOC, Search, both co-ops), every DSP and every Merchant Hub (`/api/health/status`). Modules are in `blackbox/blackbox.yml`.
+- **Probes:** `blackbox-exporter` (internal, no port). Prometheus job `local-probes` in `prometheus.yml` sends each target once a minute (39 live targets, plus the watcher's heartbeat below): the route server (a real Malta route that must return `"code":"Ok"`), each live box's front door (`/debug/healthz`), srv2's shared services (NOC, Search, both co-ops), every DSP and every Merchant Hub (`/api/health/status`). Modules are in `blackbox/blackbox.yml`.
 - **Alerts:** `grafana/provisioning/alerting/local-live-alerts.yaml`, folder "Local live alerts" in Grafana's alert list. One rule, one alert per target, firing after 3 minutes down and resolving when the target answers again. Labels: `box`, `kind`, `instance`.
 - **Delivery:** contact point `local-platform-lead` (Grafana webhook, default JSON with `status`, `title`, `message`), routed by the label `team=local-platform`, one notification per target, repeated every 4 hours while down, and once more when it resolves. It posts to an Arc webhook that wakes Local's Platform lead. The webhook address is the secret: it lives only in `grafana/provisioning/secrets/local-live-alerts-webhook-url` on the box (root-owned, git-ignored), read through `$__file{...}`; its source copy is in Arc's Vault. Grafana reads it at start, so restart Grafana after rotating it.
 - **`alert-sink`:** a tiny receiver that only logs what it gets (`sudo docker logs alert-sink`). Point the contact point at `http://alert-sink:8080/cgi-bin/alert` to test without waking anyone; its `/test-ok` file is a safe probe target for a test fire (move it aside to make the probe fail).
@@ -167,6 +167,24 @@ Added December 2026, after Local's route server was down for five months with no
 3. Reload Prometheus without a restart: `sudo docker kill -s HUP prometheus`, then check `probe_success` for it in Grafana's Explore.
 
 The alert rule covers every target in the job, so no rule change is needed. After a change to the alerting file, restart Grafana only (`sudo docker restart grafana`).
+
+## Watching the watcher
+
+Added 11 Dec 2026 (T-1211, master plan part 09 step 1). The live alerts above can't announce their own death: if Grafana or Prometheus stops, nothing is sent. So a second, tiny check runs from another Local-owned server and watches them, and this stack watches it back.
+
+```
+osrm-mt-1 (timer, every 5 min) --GET /cgi-bin/status--> observability :3216 (watch-status)
+                               --POST /cgi-bin/beat---> "I ran"
+observability Prometheus --probes every minute--> watch-status /cgi-bin/heartbeat
+```
+
+- **`watch-status`** (this compose file; folder `watch-status/`): a status page plus one heartbeat write (`beat` stores the time of the watcher's last run in a tmpfs). busybox httpd from the Prometheus image already on the box, no new tool. `/cgi-bin/status` answers 200 only when Grafana's health route is ok, Prometheus is ready and the newest `local-probes` sample is younger than 3 minutes; else 503. The body is words and a number (`grafana=ok prometheus=ready probe_age_s=7`), no versions, no config. `/cgi-bin/beat` (POST) records the time the watcher last ran; `/cgi-bin/heartbeat` answers 200 while that is under 10 minutes old (and for 15 minutes after the container starts), else 503. Published on 3216; `watch-status/httpd.conf` lets in only osrm-mt-1 (57.131.31.165) and this stack's Docker network.
+- **The watcher** (`watch-observability/`, installed on osrm-mt-1 by `install.sh`): a systemd timer every 5 minutes. After **3 failures in a row** (HTTP not 200, or no answer) it posts **once** to the same Arc webhook the Grafana alerts use (JSON `status`, `title`, `message`), and **once** when the status page answers 200 again. A post that is refused is retried on the next run and is not repeated once it has gone through. The webhook URL is read from a root-only file (`/etc/watch-observability/webhook-url`, filled from the Vault item `local-live-alerts-webhook-url`) as a systemd credential, put into a private curl config file, never on a command line, in the journal or in a message. Its state: `sudo cat /var/lib/watch-observability/last-check`; its log: `sudo journalctl -t watch-observability`.
+- **The other way:** Prometheus probes `watch-status`'s heartbeat as a target (`kind=watcher-heartbeat`), so the existing rule "Local service not answering" alerts when the watcher's timer has been quiet for about 13 minutes. The target is commented out in `prometheus.yml` until the watcher is installed on osrm-mt-1 (switch it on in the same change as the install; the page answers 200 for 15 minutes after the container starts, then needs a beat). Anything on osrm-mt-1 or in the stack's Docker network can POST a beat, so a faked beat could hide a dead watcher; both are ours, so that risk is accepted.
+- **Tests:** `bash watch-observability/test/test.sh` (a fake status page and a fake webhook on loopback; needs bash, curl, jq, python3).
+- **Not covered:** both observability and osrm-mt-1 dying at once. Planned that way (two servers, two failures).
+- **To rotate the webhook URL:** write the new value into `grafana/provisioning/secrets/local-live-alerts-webhook-url` on observability and restart Grafana, **and** into `/etc/watch-observability/webhook-url` on osrm-mt-1 (read at each run, no restart needed).
+- **To remove it:** on osrm-mt-1 `sudo systemctl disable --now watch-observability.timer`, delete `/etc/systemd/system/watch-observability.*`, `/usr/local/lib/watch-observability`, `/etc/watch-observability` and `/var/lib/private/watch-observability` (and its symlink `/var/lib/watch-observability`), then `sudo systemctl daemon-reload`; on observability remove the `watch-status` service and the `watcher-heartbeat` target (HUP Prometheus) and `docker rm -f watch-status`.
 
 ## License
 

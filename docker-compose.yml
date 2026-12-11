@@ -102,6 +102,31 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
+  # Watching the watcher (T-1211, Dec 2026): a small status page for the watcher on osrm-mt-1 (it reads
+  # health and writes one thing, the time of the watcher's last heartbeat),
+  # which asks it every 5 minutes whether Grafana, Prometheus and the probes are working, and tells
+  # it "I ran" (a heartbeat that Prometheus probes back). Only osrm-mt-1 and this stack's own network
+  # are let in (watch-status/httpd.conf). Answers up/down words and numbers only. README: "Watching the watcher".
+  watch-status:
+    image: prom/prometheus
+    container_name: watch-status
+    entrypoint:
+      - /bin/sh
+      - -c
+      - date +%s > /tmp/started; exec /bin/httpd -f -v -p 8080 -c /httpd.conf -h /www
+    ports:
+      - "0.0.0.0:3216:8080"   # IPv4 only: over IPv6 Docker shows every client as the network gateway (172.19.0.1), which the access list lets in
+    volumes:
+      - ./watch-status/www:/www:ro
+      - ./watch-status/httpd.conf:/httpd.conf:ro
+    tmpfs:
+      - /state:uid=65534,gid=65534,mode=0755
+    mem_limit: 32m
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
   loki:
     image: grafana/loki:latest
     container_name: loki

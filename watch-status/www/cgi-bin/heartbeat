@@ -1,0 +1,46 @@
+#!/bin/sh
+# Prometheus (blackbox) probes this once a minute. 200 while the watcher on osrm-mt-1 has
+# called "beat" within MAX_AGE seconds, 503 otherwise (or if it never has). The watcher runs every
+# 5 minutes, so 600 s allows one missed run plus timer jitter. A 503 here fails the probe, and the
+# existing rule "Local service not answering" alerts after 3 more minutes.
+# For GRACE seconds after this container starts it answers 200 ("starting"): a restart of
+# observability must not look like a dead watcher before the watcher's next run can land.
+# BEAT_STATE_DIR and STARTED_FILE only exist so the tests can point them at a temp folder.
+MAX_AGE=600
+GRACE=900
+now=$(date +%s)
+age=-1
+f=${BEAT_STATE_DIR:-/state}/last-beat
+if [ -r "$f" ]; then
+  last=$(cat "$f")
+  case "$last" in
+    '' | *[!0-9]*) ;;
+    *) age=$((now - last)) ;;
+  esac
+fi
+up=-1
+sf=${STARTED_FILE:-/tmp/started}
+if [ -r "$sf" ]; then
+  s=$(cat "$sf")
+  case "$s" in
+    '' | *[!0-9]*) ;;
+    *) up=$((now - s)) ;;
+  esac
+fi
+
+state=stale
+code=503
+if [ "$age" -ge 0 ] && [ "$age" -le "$MAX_AGE" ]; then
+  state=beating
+  code=200
+elif [ "$up" -ge 0 ] && [ "$up" -le "$GRACE" ]; then
+  state=starting
+  code=200
+fi
+
+if [ "$code" = 200 ]; then
+  printf 'Content-Type: text/plain\r\n\r\n'
+else
+  printf 'Status: 503 Service Unavailable\r\nContent-Type: text/plain\r\n\r\n'
+fi
+printf 'watcher=%s last_beat_age_s=%s\n' "$state" "$age"
