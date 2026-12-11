@@ -117,7 +117,7 @@ scrape_configs:
     scrape_timeout: 15s
     metrics_path: /probe
     static_configs:
-      # Hubs with no strict module needed: nothing is silenced.
+      # Hubs with no silence needed: they use the strict module.
       - labels: { module: health_strict, box: apt2, kind: merchant-hub }
         targets:
           - https://crazychicken.apt2.the-local.one/merchant/api/health/status
@@ -220,7 +220,7 @@ scrape_configs:
     relabel_configs: *health_relabel
 
   # dev1 reading health: the three Hubs strictly, the DSPs strictly except dev1b's (no co-op entry and no customers
-  # yet, silenced 11 Dec 2026 like apt2's chinatown and foodcoop). Rule: "test box service unhealthy".
+  # yet, silenced 11 Dec 2026 like apt2's chinatown and foodcoop). Rule: "Local test box (dev1) service reports Unhealthy".
   - job_name: 'dev1-health'
     scrape_interval: 60s
     scrape_timeout: 15s

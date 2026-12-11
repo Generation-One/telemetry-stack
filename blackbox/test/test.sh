@@ -25,12 +25,21 @@ docker run -d --rm --name "t1211-bb-$$" --network "$NET" -v "$HERE/../blackbox.y
 sleep 3
 IP=$(docker inspect "t1211-bb-$$" --format "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}")
 
-probe() { # module fixture -> prints probe_success
-  curl -s -m 20 "http://$IP:9115/probe?module=$1&target=http://fx:8000/$2" | sed -n 's/^probe_success \([01]\).*/\1/p'
+probe() { # module target-path -> prints "probe_success probe_failed_due_to_cel"
+  local out
+  out=$(curl -s -m 20 "http://$IP:9115/probe?module=$1&target=http://fx:8000/$2")
+  echo "$(printf '%s\n' "$out" | sed -n 's/^probe_success \([01]\).*/\1/p') $(printf '%s\n' "$out" | sed -n 's/^probe_failed_due_to_cel \([01]\).*/\1/p')"
 }
-check() { # module fixture expected(1=up,0=alert)
+# check module fixture expected_success [expected_cel]. expected_cel defaults to "the body check failed exactly
+# when the probe failed" (1 when success is 0, 0 when success is 1): the metric the Grafana rules read.
+# For a down target pass 0 as the 4th argument: it must NOT count as an unhealthy body.
+# Pass "-" as the 4th argument for a module with no CEL expression (health_ready): only probe_success is compared.
+check() {
+  local want_cel=${4:-$((1 - $3))} got
   got=$(probe "$1" "$2")
-  if [ "$got" = "$3" ]; then pass=$((pass + 1)); echo "ok   $1 $2 -> $got"; else fail=$((fail + 1)); echo "FAIL $1 $2: expected $3, got '$got'"; fi
+  if [ "$want_cel" = "-" ]; then got="${got% *} -"; fi
+  if [ "$got" = "$3 $want_cel" ]; then pass=$((pass + 1)); echo "ok   $1 $2 -> success=${got% *} cel=${got#* }"
+  else fail=$((fail + 1)); echo "FAIL $1 $2: expected '$3 $want_cel', got '$got'"; fi
 }
 
 # health_strict: any overall Unhealthy fails
@@ -64,8 +73,27 @@ check health_dsp_empty 09-dsp-empty-and-osrm-down.json 0
 check health_dsp_empty 03-hub-dsp-none.json 0
 check health_dsp_empty 01-healthy.json 1
 # health_ready (3.x)
-check health_ready 14-ready.json 1
-check health_ready 15-not-ready.json 0
+check health_ready 14-ready.json 1 -
+check health_ready 15-not-ready.json 0 -
+
+# bodies that must fail every health module, silenced or not (nothing explains them, so nothing is silenced)
+for m in health_strict health_hub_dsp_none health_hub_dsp_none_coop_none health_dsp_empty; do
+  check "$m" 16-no-overall-status.json 0
+  check "$m" 21-empty-object.json 0
+done
+# an Unhealthy body with no items, or with items that name no id or status, is not silenced by any module
+for m in health_hub_dsp_none health_hub_dsp_none_coop_none health_dsp_empty; do
+  check "$m" 17-unhealthy-empty-items.json 0
+  check "$m" 18-unhealthy-no-items-field.json 0
+  check "$m" 19-unhealthy-item-no-id.json 0
+  check "$m" 20-unhealthy-item-no-status.json 0
+done
+check health_strict 17-unhealthy-empty-items.json 0
+
+# a target that is down or answers non-200 is NOT an unhealthy body: success 0, cel 0 (the "not answering" rule owns it)
+check health_strict no-such-fixture.json 0 0
+check health_hub_dsp_none no-such-fixture.json 0 0
+check health_ready no-such-fixture.json 0 -
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
