@@ -73,7 +73,9 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0] }
         for: 15m
-        # Prometheus empty or unreachable: the rule "Local service not answering" and the watcher cover that.
+        # noDataState and execErrState are OK on purpose (Plan Owner, 11 Dec 2026): a target that stops answering,
+        # or Prometheus itself failing, is already alerted by "Local service not answering" above and by the
+        # watcher; a second alert about the same thing would only add noise.
         noDataState: OK
         execErrState: OK
         labels:
@@ -112,6 +114,7 @@ groups:
                 - evaluator: { type: lt, params: [1] }
         # 5 minutes, not 3: Radiate deploys to dev1 all the time and a restart takes about a minute.
         for: 5m
+        # OK on purpose (Plan Owner, 11 Dec 2026): see the note on local-service-unhealthy above.
         noDataState: OK
         execErrState: OK
         labels:
@@ -143,6 +146,7 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0] }
         for: 15m
+        # OK on purpose (Plan Owner, 11 Dec 2026): see the note on local-service-unhealthy above.
         noDataState: OK
         execErrState: OK
         labels:

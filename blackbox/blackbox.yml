@@ -83,7 +83,8 @@ modules:
 
   # Silenced 11 Dec 2026: COOP_SUBSCRIBED with reason COOP_NONE_CONFIGURED ("No cooperatives configured") and
   # CUSTOMER_ENABLED with reason CUSTOMER_NONE_ENABLED ("No enabled customers"): a DSP with no co-op entry and
-  # no customers yet. Targets: the DSPs chinatown and foodcoop (apt2), and dev1b's DSP on the test box.
+  # no customers yet. Targets: the DSPs chinatown and foodcoop (apt2), and dev1b's DSP on the test box (silenced
+  # on the Plan Owner's word, 11 Dec 2026, for the same two reasons as apt2's chinatown and foodcoop DSPs).
   health_dsp_empty:
     prober: http
     timeout: 10s
