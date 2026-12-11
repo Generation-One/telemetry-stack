@@ -102,7 +102,8 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
-  # Watching the watcher (T-1211, Dec 2026): a read-only status page for the watcher on osrm-mt-1,
+  # Watching the watcher (T-1211, Dec 2026): a small status page for the watcher on osrm-mt-1 (it reads
+  # health and writes one thing, the time of the watcher's last heartbeat),
   # which asks it every 5 minutes whether Grafana, Prometheus and the probes are working, and tells
   # it "I ran" (a heartbeat that Prometheus probes back). Only osrm-mt-1 and this stack's own network
   # are let in (watch-status/httpd.conf). Answers up/down words and numbers only. README: "Watching the watcher".

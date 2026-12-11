@@ -5,11 +5,12 @@
 # existing rule "Local service not answering" alerts after 3 more minutes.
 # For GRACE seconds after this container starts it answers 200 ("starting"): a restart of
 # observability must not look like a dead watcher before the watcher's next run can land.
+# BEAT_STATE_DIR and STARTED_FILE only exist so the tests can point them at a temp folder.
 MAX_AGE=600
 GRACE=900
 now=$(date +%s)
 age=-1
-f=/state/last-beat
+f=${BEAT_STATE_DIR:-/state}/last-beat
 if [ -r "$f" ]; then
   last=$(cat "$f")
   case "$last" in
@@ -18,8 +19,9 @@ if [ -r "$f" ]; then
   esac
 fi
 up=-1
-if [ -r /tmp/started ]; then
-  s=$(cat /tmp/started)
+sf=${STARTED_FILE:-/tmp/started}
+if [ -r "$sf" ]; then
+  s=$(cat "$sf")
   case "$s" in
     '' | *[!0-9]*) ;;
     *) up=$((now - s)) ;;

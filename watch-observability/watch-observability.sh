@@ -12,10 +12,14 @@
 #      alerts use (JSON status, title, message). When the status page answers 200 again it posts ONE
 #      "resolved". If a post fails it is retried on the next run, never repeated once it has gone.
 #
+# Exit status: 0 whenever the checks ran, even if observability is down (that is the thing it reports).
+# Non-zero only for a local fault (no temp dir, state folder or state files that can't be written), so
+# systemd shows the unit as failed.
+#
 # The webhook URL is a secret: it is read from a root-only file (a systemd credential), written into a
 # private curl config file, and is never on a command line, in the journal or in a message.
 # The only output is a line of words and numbers in the journal and in "last-check".
-set -u
+set -euo pipefail
 umask 077
 
 BASE=${WATCH_URL_BASE:-http://observability.generation.one:3216}
@@ -32,9 +36,9 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 log() { echo "$*"; }
 num() { case "$1" in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
 
-fails=$(num "$(cat "$STATE/fails" 2>/dev/null)")
+fails=$(num "$(cat "$STATE/fails" 2>/dev/null || true)")
 alerted=0
-[ "$(cat "$STATE/alerted" 2>/dev/null)" = 1 ] && alerted=1
+[ "$(cat "$STATE/alerted" 2>/dev/null || true)" = 1 ] && alerted=1
 since=$(cat "$STATE/since" 2>/dev/null || true)
 
 # post STATUS TITLE MESSAGE: returns 0 only if the webhook answered 2xx.
@@ -50,7 +54,7 @@ post() {
     printf 'data-binary = "@%s"\n' "$TMP/payload.json"
   } > "$TMP/curl.cfg"
   url=
-  c=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -K "$TMP/curl.cfg" 2>/dev/null)
+  c=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -K "$TMP/curl.cfg" 2>/dev/null) || true
   rm -f "$TMP/curl.cfg"
   case "$c" in
     2??) return 0 ;;
@@ -58,13 +62,13 @@ post() {
   esac
 }
 
-# 1. ask the status page
-code=$(curl -s -m 10 -o "$TMP/body" -w '%{http_code}' "$BASE/cgi-bin/status" 2>/dev/null)
+# 1. ask the status page (IPv4: the page is published on IPv4 only)
+code=$(curl -4 -s -m 10 -o "$TMP/body" -w '%{http_code}' "$BASE/cgi-bin/status" 2>/dev/null) || true
 [ -n "$code" ] || code=000
-body=$(head -c 200 "$TMP/body" 2>/dev/null | tr -c 'A-Za-z0-9=_.: -' ' ' | tr -s ' ')
+body=$(head -c 200 "$TMP/body" 2>/dev/null | tr -c 'A-Za-z0-9=_.: -' ' ' | tr -s ' ') || true
 
 # 2. say we ran (observability probes this back); a failure here shows up as an old heartbeat there
-curl -s -m 10 -o /dev/null -X POST "$BASE/cgi-bin/beat" 2>/dev/null || true
+curl -4 -s -m 10 -o /dev/null -X POST "$BASE/cgi-bin/beat" 2>/dev/null || true
 
 # 3. count, and post once on the way down and once on the way up
 host=$(hostname)
@@ -80,6 +84,9 @@ if [ "$code" = 200 ]; then
     else
       log "recovered, but the resolve could not be posted: will retry next run"
     fi
+  else
+    # a short blip that never alerted must not backdate a later outage
+    since=
   fi
 else
   result=FAIL

@@ -48,6 +48,15 @@ run; check "recovery: exactly one more post" 2 "$(posts)"
 check "  it is a resolved post" resolved "$(status_of 2)"
 run; run; check "healthy again: nothing more" 2 "$(posts)"
 
+# a short blip that never alerted must not backdate a later outage (since is cleared on a 200)
+echo 503 > "$D/code"
+run
+check "blip: failure started a 'since' time" 1 "$([ -n "$(cat "$D/state/since")" ] && echo 1 || echo 0)"
+echo 200 > "$D/code"
+run
+check "  recovered without ever alerting: 'since' cleared" 0 "$([ -n "$(cat "$D/state/since")" ] && echo 1 || echo 0)"
+check "  and no post was made" 2 "$(posts)"
+
 # a post that is refused is retried on the next run, and goes out once when the webhook is back
 echo 503 > "$D/code"; echo 500 > "$D/hookcode"
 run; run; run
@@ -68,6 +77,26 @@ kill "$SP"; wait "$SP" 2>/dev/null; SP=
 run; run; run
 check "no answer, 3 runs: failure count 3" 3 "$(tr ' ' '\n' < "$D/state/last-check" | sed -n 's/^fails=//p')"
 check "  status shown as 000" 000 "$(tr ' ' '\n' < "$D/state/last-check" | sed -n 's/^status=//p')"
+# a local fault (state folder can't be created) must fail the unit, unlike an unreachable observability
+rc=0
+STATE_DIRECTORY=/proc/no-such-dir/state CREDENTIALS_DIRECTORY="$D/cred" WATCH_URL_BASE="http://127.0.0.1:$PORT" \
+  bash "$SCRIPT" > /dev/null 2>&1 || rc=$?
+check "local fault (state folder can't be created): non-zero exit" 1 "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
+
+# the status page's CGI scripts: beat (POST only, 500 on a failed write) and heartbeat
+CGI="$HERE/../../watch-status/www/cgi-bin"
+BD="$D/beatdir"; mkdir -p "$BD"
+out=$(REQUEST_METHOD=GET BEAT_STATE_DIR="$BD" sh "$CGI/beat"); check "beat: GET answers 405" 1 "$(printf '%s' "$out" | grep -c '405')"
+out=$(REQUEST_METHOD=POST BEAT_STATE_DIR="$BD" sh "$CGI/beat"); check "beat: POST answers ok" 1 "$(printf '%s' "$out" | grep -c 'ok')"
+check "  and records the time" 1 "$([ -s "$BD/last-beat" ] && echo 1 || echo 0)"
+check "  no temp file left behind" 0 "$(find "$BD" -name 'last-beat.*' | wc -l)"
+out=$(REQUEST_METHOD=POST BEAT_STATE_DIR="$D/no-such-dir" sh "$CGI/beat"); check "beat: write failure answers 500" 1 "$(printf '%s' "$out" | grep -c '500')"
+out=$(BEAT_STATE_DIR="$BD" STARTED_FILE="$D/none" sh "$CGI/heartbeat"); check "heartbeat: fresh beat answers beating" 1 "$(printf '%s' "$out" | grep -c 'watcher=beating')"
+echo $(( $(date +%s) - 700 )) > "$BD/last-beat"
+out=$(BEAT_STATE_DIR="$BD" STARTED_FILE="$D/none" sh "$CGI/heartbeat"); check "heartbeat: 700 s old and not just started: 503" 1 "$(printf '%s' "$out" | grep -c '503')"
+echo $(( $(date +%s) - 60 )) > "$D/started"
+out=$(BEAT_STATE_DIR="$BD" STARTED_FILE="$D/started" sh "$CGI/heartbeat"); check "heartbeat: stale but container started a minute ago: grace, 200" 1 "$(printf '%s' "$out" | grep -c 'watcher=starting')"
+
 check "heartbeat sent on every run that could reach the server" "$reachable_runs" "$(wc -l < "$D/beats")"
 check "the webhook URL never appears in the output" 0 "$(grep -c FAKETOKEN "$D/out.log")"
 check "state files are private (0600)" 0 "$(find "$D/state" -type f ! -perm 600 | wc -l)"

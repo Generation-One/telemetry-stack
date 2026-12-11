@@ -1,11 +1,20 @@
 #!/bin/sh
-# The watcher on osrm-mt-1 calls this (POST) after every run, so observability knows the
-# watcher's timer is alive. It only records the time: /state/last-beat. See "heartbeat".
+# The watcher on osrm-mt-1 calls this (POST) after every run, so observability knows the watcher's
+# timer is alive. It records the time and nothing else: /state/last-beat (a tmpfs, so a restart of
+# this container clears it and "heartbeat" allows a grace period). 500 if the write fails.
+# BEAT_STATE_DIR only exists so the tests can point it at a temp folder.
 if [ "$REQUEST_METHOD" != "POST" ]; then
   printf 'Status: 405 Method Not Allowed\r\nContent-Type: text/plain\r\n\r\n'
   printf 'POST only\n'
   exit 0
 fi
 umask 022
-date +%s > /state/last-beat.tmp && mv /state/last-beat.tmp /state/last-beat
-printf 'Content-Type: text/plain\r\n\r\nok\n'
+dir=${BEAT_STATE_DIR:-/state}
+tmp="$dir/last-beat.$$"
+if { date +%s > "$tmp"; } 2>/dev/null && mv "$tmp" "$dir/last-beat" 2>/dev/null; then
+  printf 'Content-Type: text/plain\r\n\r\nok\n'
+else
+  rm -f "$tmp" 2>/dev/null
+  printf 'Status: 500 Internal Server Error\r\nContent-Type: text/plain\r\n\r\n'
+  printf 'write failed\n'
+fi

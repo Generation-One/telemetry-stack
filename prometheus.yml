@@ -24,7 +24,7 @@ scrape_configs:
       # reported within 10 minutes, 503 if it has gone quiet. So if the watcher dies, this alerts.
       # DISABLED until the watcher is installed on osrm-mt-1 (watch-observability/install.sh): until it
       # runs, nothing sends the heartbeat and this target would page after the 15 minutes' grace.
-      # To switch on: remove the leading '# ' from the next three lines, write prometheus.yml in place, HUP.
+      # To switch on: remove the leading '# ' from the two target lines below, write prometheus.yml in place, HUP.
       # - labels: { module: http_2xx, box: observability, kind: watcher-heartbeat }
       #   targets: ['http://watch-status:8080/cgi-bin/heartbeat']
 
