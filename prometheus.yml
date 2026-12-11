@@ -20,6 +20,11 @@ scrape_configs:
         targets:
           - 'https://osrm.mt.generation.one/route/v1/driving/14.5146,35.8989;14.5016,35.9122?overview=false'
 
+      # The watcher's heartbeat (T-1211): 200 while the timer on osrm-mt-1 that watches this stack has
+      # reported within 10 minutes, 503 if it has gone quiet. So if the watcher dies, this alerts.
+      - labels: { module: http_2xx, box: observability, kind: watcher-heartbeat }
+        targets: ['http://watch-status:8080/cgi-bin/heartbeat']
+
       # Front doors: each live box's Traefik and Zitadel answering.
       - labels: { module: http_2xx, kind: front-door }
         targets:

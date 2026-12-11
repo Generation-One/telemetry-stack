@@ -1,0 +1,22 @@
+[Unit]
+Description=Watch observability's alert system (Local Ops, T-1211 part 09 step 1)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/watch-observability/watch-observability.sh
+SyslogIdentifier=watch-observability
+TimeoutStartSec=90
+# The webhook URL is a secret: root-only file, handed to the service as a credential.
+# The service itself runs as a throwaway user that can read nothing else of ours.
+DynamicUser=yes
+LoadCredential=webhook-url:/etc/watch-observability/webhook-url
+StateDirectory=watch-observability
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+MemoryMax=64M

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Read-only health of the alert system, asked every 5 minutes by the watcher on osrm-mt-1
+# (README: "Watching the watcher"). It answers 200 only when all three hold:
+#   - Grafana answers its health route with a working database,
+#   - Prometheus says it is ready,
+#   - the newest local-probes sample is younger than MAX_AGE seconds (the probes are running).
+# Otherwise it answers 503. The body is three words and a number: no versions, no config, no secrets.
+MAX_AGE=180
+g=down
+p=down
+age=-1
+
+if wget -q -T 3 -O - http://grafana:3000/api/health 2>/dev/null | grep -q '"database": *"ok"'; then g=ok; fi
+if wget -q -T 3 -O - http://prometheus:9090/-/ready >/dev/null 2>&1; then p=ready; fi
+if [ "$p" = ready ]; then
+  q='time()-max(timestamp(probe_success%7Bjob%3D%22local-probes%22%7D))'
+  age=$(wget -q -T 3 -O - "http://prometheus:9090/api/v1/query?query=$q" 2>/dev/null \
+        | sed -n 's/.*"value":\[[0-9.]*,"\([0-9.]*\)"\].*/\1/p' | cut -d. -f1)
+  case "$age" in '' | *[!0-9]*) age=-1 ;; esac
+fi
+
+ok=1
+[ "$g" = ok ] || ok=0
+[ "$p" = ready ] || ok=0
+if [ "$age" -lt 0 ] || [ "$age" -gt "$MAX_AGE" ]; then ok=0; fi
+
+if [ "$ok" = 1 ]; then
+  printf 'Content-Type: text/plain\r\n\r\n'
+else
+  printf 'Status: 503 Service Unavailable\r\nContent-Type: text/plain\r\n\r\n'
+fi
+printf 'grafana=%s prometheus=%s probe_age_s=%s\n' "$g" "$p" "$age"
