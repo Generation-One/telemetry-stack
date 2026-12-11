@@ -40,7 +40,7 @@ services:
     container_name: grafana
     image: grafana/grafana-oss
     ports:
-      - "3005:3000"
+      - "127.0.0.1:3005:3000"
     volumes:
       - grafana_storage:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning
