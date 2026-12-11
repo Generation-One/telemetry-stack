@@ -105,3 +105,138 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: blackbox-exporter:9115
+
+  # Alerts that READ health (T-1211 step 2, 11 Dec 2026). Same targets as local-probes above, but each is probed
+  # by a module that fails when overallStatus is Unhealthy (blackbox/blackbox.yml, tests in blackbox/test/).
+  # Grafana rule local-service-unhealthy fires after 15 minutes (a slow start or a co-op briefly offline must not
+  # wake anyone), with severity=warning. SILENCES are listed per target group, by check name and reason code,
+  # dated 11 Dec 2026 (Plan Owner, 11:37): each is a fact about a live restaurant, not about alerting, and the
+  # Merchant lead says when one comes off. Any other Unhealthy required check on the same target still alerts.
+  - job_name: 'local-health'
+    scrape_interval: 60s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    static_configs:
+      # Hubs with no silence needed: they use the strict module.
+      - labels: { module: health_strict, box: apt2, kind: merchant-hub }
+        targets:
+          - https://crazychicken.apt2.the-local.one/merchant/api/health/status
+          - https://dbox.apt2.the-local.one/merchant/api/health/status
+          - https://local.eatmeimfamous.com/merchant/api/health/status
+          - https://foodcoop.apt2.the-local.one/merchant/api/health/status
+          - https://tastytrailer.apt2.the-local.one/merchant/api/health/status
+      - labels: { module: health_strict, box: apt3, kind: merchant-hub }
+        targets:
+          - https://cfc.apt3.the-local.one/merchant/api/health/status
+          - https://opatogo.apt3.the-local.one/merchant/api/health/status
+      - labels: { module: health_strict, box: apt4, kind: merchant-hub }
+        targets:
+          - https://rjb.apt4.the-local.one/merchant/api/health/status
+
+      # DSPs: nothing is silenced (cmt, stl, afl read Degraded today, which never fires).
+      - labels: { module: health_strict, box: cmt, kind: dsp }
+        targets:
+          - https://cmt.generation.one/api/health/status
+          - https://stl.the-local.one/api/health/status
+      - labels: { module: health_strict, box: afl, kind: dsp }
+        targets:
+          - https://afl.the-local.one/api/health/status
+
+      # SILENCED 11 Dec 2026: DSP_AUTH_CHECK / DSP_NONE_CONFIGURED ("No DSP entries configured") on 11 Hubs.
+      - labels: { module: health_hub_dsp_none, box: apt2, kind: merchant-hub }
+        targets:
+          - https://chinatown.apt2.the-local.one/merchant/api/health/status
+          - https://hbbs.apt2.the-local.one/merchant/api/health/status
+      - labels: { module: health_hub_dsp_none, box: apt3, kind: merchant-hub }
+        targets:
+          - https://alaturca.apt3.the-local.one/merchant/api/health/status
+          - https://bbowl.apt3.the-local.one/merchant/api/health/status
+          - https://boxd.apt3.the-local.one/merchant/api/health/status
+          - https://tikka.apt3.the-local.one/merchant/api/health/status
+      - labels: { module: health_hub_dsp_none, box: apt4, kind: merchant-hub }
+        targets:
+          - https://downtown.apt4.the-local.one/merchant/api/health/status
+          - https://harmony.apt4.the-local.one/merchant/api/health/status
+          - https://hickoryjoe.apt4.the-local.one/merchant/api/health/status
+          - https://palino.apt4.the-local.one/merchant/api/health/status
+          - https://panku.apt4.the-local.one/merchant/api/health/status
+
+      # SILENCED 11 Dec 2026: the above, and COOP_SUBSCRIBED / COOP_NONE_ACTIVE ("No active merchant coop subscriptions"), on these two Hubs only.
+      - labels: { module: health_hub_dsp_none_coop_none, box: apt3, kind: merchant-hub }
+        targets:
+          - https://opamfusion.apt3.the-local.one/merchant/api/health/status
+      - labels: { module: health_hub_dsp_none_coop_none, box: apt4, kind: merchant-hub }
+        targets:
+          - https://rhs.apt4.the-local.one/merchant/api/health/status
+
+      # SILENCED 11 Dec 2026: COOP_SUBSCRIBED / COOP_NONE_CONFIGURED and CUSTOMER_ENABLED / CUSTOMER_NONE_ENABLED on these two DSPs only.
+      - labels: { module: health_dsp_empty, box: apt2, kind: dsp }
+        targets:
+          - https://chinatown.apt2.the-local.one/dsp/api/health/status
+          - https://foodcoop.apt2.the-local.one/dsp/api/health/status
+    relabel_configs: &health_relabel
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # THE TEST BOX (dev1, fogbox-dev1.generation.one), env=test (T-1211 step 2, 11 Dec 2026). Everything here is
+  # labelled env=test and goes to its own Grafana rules ("test box ..."), which repeat every 24 hours, because
+  # tests break dev1 on purpose. Reachability and health, read-only.
+  - job_name: 'dev1-probes'
+    scrape_interval: 60s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    static_configs:
+      - labels: { module: http_2xx, box: dev1, kind: front-door, env: test }
+        targets: [https://fogbox-dev1.generation.one/debug/healthz]
+      # 3.x services on dev1: the readiness route (a 503 there means not ready).
+      - labels: { module: health_ready, box: dev1, kind: noc, env: test }
+        targets: [https://fogbox-dev1.generation.one/global-noc/health/ready]
+      - labels: { module: health_ready, box: dev1, kind: merchant-coop, env: test }
+        targets: [https://fogbox-dev1.generation.one/merchant-coop/health/ready]
+      - labels: { module: health_ready, box: dev1, kind: dsp-coop, env: test }
+        targets: [https://fogbox-dev1.generation.one/dsp-coop/health/ready]
+      # dev1's Search runs 3.0.0-dev.4, which has /health/ready. The live Search on srv2 is 2.x and stays on
+      # /openapi/schema.json in job local-probes above until a 3.x Search is live there.
+      - labels: { module: health_ready, box: dev1, kind: search, env: test }
+        targets: [https://red.search.the-local.one/health/ready]
+      # DSPs and Hubs: answering (any 200 with an overallStatus) here; their health is read by dev1-health below.
+      - labels: { module: health_status, box: dev1, kind: dsp, env: test }
+        targets:
+          - https://red-fleet.the-local.one/api/health/status
+          - https://demo-dsp.the-local.one/api/health/status
+          - https://dev1a.generation.one/dsp/api/health/status
+          - https://dev1b.generation.one/dsp/api/health/status
+      - labels: { module: health_status, box: dev1, kind: merchant-hub, env: test }
+        targets:
+          - https://dev1a.generation.one/merchant/api/health/status
+          - https://dev1b.generation.one/merchant/api/health/status
+          - https://dev1c.generation.one/merchant/api/health/status
+    relabel_configs: *health_relabel
+
+  # dev1 reading health: the three Hubs strictly, the DSPs strictly except dev1b's (no co-op entry and no customers
+  # yet, silenced 11 Dec 2026 like apt2's chinatown and foodcoop). Rule: "Local test box (dev1) service reports Unhealthy".
+  - job_name: 'dev1-health'
+    scrape_interval: 60s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    static_configs:
+      - labels: { module: health_strict, box: dev1, kind: merchant-hub, env: test }
+        targets:
+          - https://dev1a.generation.one/merchant/api/health/status
+          - https://dev1b.generation.one/merchant/api/health/status
+          - https://dev1c.generation.one/merchant/api/health/status
+      - labels: { module: health_strict, box: dev1, kind: dsp, env: test }
+        targets:
+          - https://red-fleet.the-local.one/api/health/status
+          - https://demo-dsp.the-local.one/api/health/status
+          - https://dev1a.generation.one/dsp/api/health/status
+      # SILENCED 11 Dec 2026: COOP_SUBSCRIBED / COOP_NONE_CONFIGURED and CUSTOMER_ENABLED / CUSTOMER_NONE_ENABLED.
+      - labels: { module: health_dsp_empty, box: dev1, kind: dsp, env: test }
+        targets: [https://dev1b.generation.one/dsp/api/health/status]
+    relabel_configs: *health_relabel
