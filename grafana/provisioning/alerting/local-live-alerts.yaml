@@ -86,8 +86,87 @@ groups:
           description: 'Its health route says overallStatus Unhealthy for 15 minutes or more. Read the body (curl the instance) to see which check fails. Known, accepted reasons are silenced by check name in blackbox/blackbox.yml; this is something else. Local Ops looks.'
         isPaused: false
 
+  # ---- Step 11a (12 Dec 2026): daily books check (BOOKS_CHECK on Global NOC /api/health/status) -------------
+  # Paired with G1.Noc.Global PR #31. BOOKS_CHECK is never a readiness check (/health/ready stays up), so these
+  # rules are what wake Local when the daily reconciliation against Stripe finds a gap, fails to run, or goes
+  # stale (> 36h in BooksCheckHealthCheckProvider.StaleThreshold). Both join the existing local-platform-lead
+  # route (never a second alerting system).
+  - orgId: 1
+    name: local-books-check
+    folder: Local live alerts
+    interval: 1m
+    rules:
+      - uid: local-books-check-unhealthy
+        title: Local books check reports Unhealthy
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'probe_failed_due_to_cel{job="local-books-check",module="health_books_unhealthy"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 15 minutes (3 recheck cycles of BooksCheckHealthCheckProvider's 5m RecheckInterval), matching
+        # local-service-unhealthy so a single scrape blip never wakes anyone while a gap alerts promptly.
+        for: 15m
+        # OK on purpose (same rule as local-service-unhealthy): a down NOC or Prometheus failure is already
+        # covered by local-probe-down and the external watcher; 404 before PR #31 deploys yields cel=0.
+        noDataState: OK
+        execErrState: OK
+        labels:
+          team: local-platform
+          severity: critical
+          check: BOOKS_CHECK
+        annotations:
+          summary: 'Books check on {{ $labels.box }} reports Unhealthy (gap or failed run): {{ $labels.instance }}'
+          description: 'The NOC daily books check (BOOKS_CHECK) reported Unhealthy (a books gap, flagged record, or failed run) for 15 minutes or more, or /api/health/status is missing BOOKS_CHECK. Curl the instance for counts and date, then open global-noc-operator for gap details. Local Ops and Money look.'
+        isPaused: false
+
+      - uid: local-books-check-degraded
+        title: Local books check reports Degraded
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'probe_failed_due_to_cel{job="local-books-check",module="health_books_degraded"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 1 hour: BooksCheckHealthCheckProvider already enforces the 36h staleness grace period before reporting
+        # Degraded (BOOKS_CHECK_STALE); waiting 1h in Grafana filters brief store hiccups (BOOKS_CHECK_STORE_ERROR)
+        # or startup Unknown states without hiding a missed daily run (37h total) or a missing first report.
+        for: 1h
+        noDataState: OK
+        execErrState: OK
+        labels:
+          team: local-platform
+          severity: warning
+          check: BOOKS_CHECK
+        annotations:
+          summary: 'Books check on {{ $labels.box }} reports Degraded (stale, no report, or store error): {{ $labels.instance }}'
+          description: 'The NOC daily books check (BOOKS_CHECK) reported Degraded or Unknown for 1 hour or more (clean report older than 36h, no report recorded yet, or store read error). Curl the instance to see the errorCode and last run date. Local Ops looks.'
+        isPaused: false
+
   # The test box (dev1). Same contact point, but its alerts repeat only every 24 hours (see the policy below),
-  # because tests break it on purpose. "test box" is in both titles so nobody mistakes it for a live service.
+  # because tests break it on purpose. "test box" is in every title so nobody mistakes it for a live service.
   - orgId: 1
     name: local-test-box
     folder: Local live alerts
@@ -156,6 +235,70 @@ groups:
         annotations:
           summary: 'TEST BOX (dev1): {{ $labels.kind }} reports Unhealthy: {{ $labels.instance }}'
           description: 'The test box, not a live service. Its health route says overallStatus Unhealthy for 15 minutes or more. Known reasons are silenced by check name in blackbox/blackbox.yml.'
+        isPaused: false
+
+      - uid: local-testbox-books-unhealthy
+        title: Local test box (dev1) books check reports Unhealthy
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'probe_failed_due_to_cel{job="dev1-books-check",module="health_books_unhealthy"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 15m
+        noDataState: OK
+        execErrState: OK
+        labels:
+          team: local-platform
+          env: test
+          severity: warning
+          check: BOOKS_CHECK
+        annotations:
+          summary: 'TEST BOX (dev1): books check reports Unhealthy (gap or failed run): {{ $labels.instance }}'
+          description: 'The test box, not live money. The NOC daily books check (BOOKS_CHECK) reported Unhealthy for 15 minutes or more (expected during a planted-gap test). Curl the instance for counts and date.'
+        isPaused: false
+
+      - uid: local-testbox-books-degraded
+        title: Local test box (dev1) books check reports Degraded
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'probe_failed_due_to_cel{job="dev1-books-check",module="health_books_degraded"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 1h
+        noDataState: OK
+        execErrState: OK
+        labels:
+          team: local-platform
+          env: test
+          severity: warning
+          check: BOOKS_CHECK
+        annotations:
+          summary: 'TEST BOX (dev1): books check reports Degraded: {{ $labels.instance }}'
+          description: 'The test box, not live money. The NOC daily books check (BOOKS_CHECK) reported Degraded or Unknown for 1 hour or more (stale > 36h, no report yet, or store error).'
         isPaused: false
 
 contactPoints:
