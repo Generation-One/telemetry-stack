@@ -1,0 +1,1 @@
+{"overallStatus":"Healthy","allRequiredHealthy":true,"items":[{"id":"DB_CONNECTED","name":"MongoDB","description":"MongoDB connection","isRequired":true,"status":"Healthy","statusMessage":"Connected"}]}
