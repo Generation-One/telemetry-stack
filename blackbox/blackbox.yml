@@ -103,6 +103,22 @@ modules:
             ((i.id == "COOP_SUBSCRIBED" && i.errorCode == "COOP_NONE_CONFIGURED") ||
              (i.id == "CUSTOMER_ENABLED" && i.errorCode == "CUSTOMER_NONE_ENABLED"))))))
 
+  # The test box's dev1b DSP only (17 Dec 2026, Platform lead): the same two checks silenced by id alone, because
+  # G1.Dsp 3.0.0-dev.14 and later answer the health route without errorCode (items carry id, isRequired, status), so
+  # health_dsp_empty's id+errorCode match no longer fits. Any other required check that is Unhealthy still alerts.
+  # Live DSPs keep health_dsp_empty until they move to 3.x; then they need the same decision, not this module by default.
+  health_dsp_empty_by_id:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        !has(body.overallStatus) || (body.overallStatus == "Unhealthy" &&
+        (!has(body.items) || size(body.items) == 0 || body.items.exists(i,
+          (!has(i.isRequired) || i.isRequired) && (!has(i.status) || i.status == "Unhealthy") &&
+          !(has(i.id) && (i.id == "COOP_SUBSCRIBED" || i.id == "CUSTOMER_ENABLED")))))
+
   # 3.x services' readiness route (a 503 there means not ready). Used for the test box's NOC, both co-ops and Search.
   health_ready:
     prober: http
