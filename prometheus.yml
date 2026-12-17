@@ -237,6 +237,7 @@ scrape_configs:
           - https://demo-dsp.the-local.one/api/health/status
           - https://dev1a.generation.one/dsp/api/health/status
       # SILENCED 11 Dec 2026: COOP_SUBSCRIBED / COOP_NONE_CONFIGURED and CUSTOMER_ENABLED / CUSTOMER_NONE_ENABLED.
-      - labels: { module: health_dsp_empty, box: dev1, kind: dsp, env: test }
+      # 17 Dec 2026: by check id only (health_dsp_empty_by_id); G1.Dsp 3.0.0-dev.14 sends no errorCode.
+      - labels: { module: health_dsp_empty_by_id, box: dev1, kind: dsp, env: test }
         targets: [https://dev1b.generation.one/dsp/api/health/status]
     relabel_configs: *health_relabel
