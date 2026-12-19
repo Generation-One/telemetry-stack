@@ -11,6 +11,10 @@ CASES = {
  7704: ('dsp', 'G1.Dsp.Domains.Dispatch.Providers.Pricing.LoggingPlatformPricingAlerts', None, 'SYNTHETIC TEST t1219: DSP platform fee is not charged at launch (TEST)'),
  7707: ('dsp', 'G1.Dsp.Domains.Documents.LoggingDspRefundAlerts', None, 'SYNTHETIC TEST t1219: DSP credit note issuance failed: order 00000000-0000-0000-0000-000000007707 (TEST)'),
  7708: ('dsp', 'G1.Dsp.Domains.Offers.Contracts.LoggingDispatchAlerts', None, 'SYNTHETIC TEST t1219: DSP automatic re-offer stopped: order 00000000-0000-0000-0000-000000007708 (TEST)'),
+ 7307: ('merchant-coop', 'G1.Merchant.Coop.Services.Documents.MerchantCoopDocumentService', 'SETTLEMENT_CARD_FEE_MODE_MISSING', 'SYNTHETIC TEST t1219: Settlement 00000000-0000-0000-0000-000000007307 has malformed card-fee mode metadata (TEST)'),
+ 7306: ('merchant-coop', 'G1.Hub.Payments.Tasks.PayoutExecutionService', 'PAYOUT_HELD', 'SYNTHETIC TEST t1219: Payout 00000000-0000-0000-0000-000000007306 was held after a final gateway refusal (TEST), but the alert sink failed.'),
+ 7701: ('dsp', 'G1.Dsp.Domains.Dispatch.Providers.Pricing.PlatformPriceProvider', None, 'SYNTHETIC TEST t1219: DSP pricing and ordering stopped: stored platformPricing is invalid (TEST)'),
+ 7799: ('dsp', 'G1.Dsp.Domains.Orders.Services.SomeOtherService', None, 'SYNTHETIC TEST t1219: a DSP Fatal line from a class the rules do not know'),
  9999: ('merchant', 'Some.Other.Unknown.Logger', None, 'SYNTHETIC TEST t1219: a Fatal line from a class the rules do not know'),
 }
 env = sys.argv[1]; ids = [int(x) for x in sys.argv[2:]] or list(CASES)
