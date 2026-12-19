@@ -23,10 +23,10 @@ def rule(uid, title, block, desc, filt):
         data:
           - refId: A
             relativeTimeRange: {{ from: 300, to: 0 }}
-            datasourceUid: loki
+            datasourceUid: P8E80F9AEF21F6940
             model:
               refId: A
-              datasource: {{ type: loki, uid: loki }}
+              datasource: {{ type: loki, uid: P8E80F9AEF21F6940 }}
               queryType: instant
               editorMode: code
               expr: '{q(filt)}'
