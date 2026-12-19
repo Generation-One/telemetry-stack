@@ -10,6 +10,10 @@ datasources:
 
   - name: Loki
     type: loki
+    # Pinned to the uid Grafana generated for this datasource on the box (10 Dec 2026), because a rule file has to
+    # name it (T-1219). Do NOT change it on a running Grafana: it refuses a different uid at start ("data source
+    # not found") and crash-loops. A rebuilt Grafana takes this one.
+    uid: P8E80F9AEF21F6940
     access: proxy
     url: http://loki:3100
     isDefault: false
