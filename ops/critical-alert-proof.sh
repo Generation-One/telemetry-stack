@@ -76,7 +76,7 @@ EOF
     D run -d --name t1220-recv-$v --network $NET --memory 32m --entrypoint /bin/httpd -v $W/$v/www:/www prom/prometheus -f -v -p 8080 -h /www >/dev/null
     D run -d --name t1220-grafana-$v --network $NET --memory 512m \
       -e GF_AUTH_PROXY_ENABLED=true -e GF_AUTH_PROXY_HEADER_NAME=X-Forwarded-Email -e GF_AUTH_PROXY_HEADER_PROPERTY=email \
-      -e GF_AUTH_PROXY_AUTO_SIGN_UP=true -e GF_USERS_AUTO_ASSIGN_ORG_ROLE=Admin -e GF_USERS_ALLOW_SIGN_UP=false \
+      -e GF_SMTP_ENABLED=false -e GF_AUTH_PROXY_AUTO_SIGN_UP=true -e GF_USERS_AUTO_ASSIGN_ORG_ROLE=Admin -e GF_USERS_ALLOW_SIGN_UP=false \
       -v $W/$v/data:/var/lib/grafana -v $W/$v/prov:/etc/grafana/provisioning "$IMG_G" >/dev/null
   done
   for i in $(seq 1 60); do sleep 2; c=$(D run --rm --network $NET --entrypoint curl "$IMG_G" -s -o /dev/null -w '%{http_code}' http://t1220-loki:3100/ready || true); [ "$c" = 200 ] && break; done; echo "loki ready=$c after ~$((i*2)) s"
@@ -84,24 +84,28 @@ EOF
   for v in old new; do
     for i in $(seq 1 60); do sleep 2; c=$(D exec t1220-grafana-$v curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health || true); [ "$c" = 200 ] && break; done; echo "grafana-$v health=$c after ~$((i*2)) s"
     # GUARD: every address in this Grafana's alerting config must be its own throwaway receiver, or nothing is pushed.
-    G $v /api/alertmanager/grafana/config/api/v1/alerts | python3 -c "
-import json,sys
+    # An email integration cannot send while Grafana's SMTP is off; a webhook must point at this Grafana's own receiver.
+    # (the throwaway Grafana is started with GF_SMTP_ENABLED=false; read it back from the container, the admin API needs a server admin)
+    SMTP=$([ "$(D inspect t1220-grafana-$v --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -c '^GF_SMTP_ENABLED=false$')" = 1 ] && echo false || echo '?')
+    G $v /api/alertmanager/grafana/config/api/v1/alerts | SMTP_ENABLED=$SMTP python3 -c "
+import json,os,sys
 want='http://t1220-recv-$v:8080/'; urls=[]
-def walk(o, path=''):
-    # every string anywhere in the config that looks like an address or an integration setting is collected
+def walk(o):
     if isinstance(o,dict):
-        for k,x in o.items(): walk(x, path+'/'+str(k))
+        for x in o.values(): walk(x)
     elif isinstance(o,list):
-        for n,x in enumerate(o): walk(x, path+'/'+str(n))
-    elif isinstance(o,str) and ('://' in o or '@' in o):
-        urls.append(o)
-cfg=json.load(sys.stdin)
-walk(cfg)
+        for x in o: walk(x)
+    elif isinstance(o,str) and '://' in o: urls.append(o)      # every address-like string anywhere in the config, not only the key 'url'
+cfg=json.load(sys.stdin); walk(cfg)
 kinds=sorted({c.get('type') for r in cfg.get('alertmanager_config',{}).get('receivers',[]) for c in r.get('grafana_managed_receiver_configs',[])})
-if kinds!=['webhook']: urls.append('integration types other than webhook: %s' % kinds)
-bad=[u for u in urls if not u.startswith(want)]
-print('  guard grafana-$v: %d address string(s), integrations %s, all throwaway: %s' % (len(urls), kinds, not bad and bool(urls)))
-sys.exit(1 if (bad or not urls) else 0)" || { echo "GUARD FAILED for grafana-$v: tearing down"; "$0" down; exit 1; }
+problems=['address not the throwaway receiver: '+u for u in urls if not u.startswith(want)]
+if not any(u.startswith(want) for u in urls): problems.append('no throwaway receiver address found')
+for k in kinds:
+    if k=='webhook': continue
+    if k=='email' and os.environ['SMTP_ENABLED']=='false': continue
+    problems.append('integration type %s can send (smtp enabled=%s)' % (k, os.environ['SMTP_ENABLED']))
+print('  guard grafana-$v: integrations %s, smtp enabled=%s, %d address(es), problems: %s' % (kinds, os.environ['SMTP_ENABLED'], len(urls), problems or 'none'))
+sys.exit(1 if problems else 0)" || { echo "GUARD FAILED for grafana-$v: tearing down"; "$0" down; exit 1; }
   done
   for v in old new; do G $v /api/v1/provisioning/alert-rules | python3 -c "import json,sys;r=json.load(sys.stdin);print('  grafana-$v rules:',len(r),sorted(x['uid'] for x in r if x['uid'].startswith('local-critical')))"; done ;;
 push)
