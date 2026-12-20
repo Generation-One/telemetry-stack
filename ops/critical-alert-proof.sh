@@ -12,24 +12,28 @@
 # webhook, so a synthetic Fatal line pushed into the real Loki would page a person. Here the Loki is a new container of the same
 # image and config, the two Grafanas (one per rules file) are the same image started from a COPY of the real database, and all
 # of them sit on a Docker network with no route out (--internal), so even a stray copy of the real webhook address in the
-# database copy cannot reach anyone. Each Grafana's webhook address is also checked before anything is pushed.
+# database copy cannot reach anyone. Before anything starts the script checks the network really is internal; after the Grafanas
+# are up it checks every string in each one's alerting config, and nothing is pushed unless all of them are its throwaway receiver.
+# The copy of the real database holds users, tokens and encrypted secrets: it is made readable by Grafana's user only (uid 472),
+# the work dir is mode 700, and any failure while starting removes everything again (trap).
 set -euo pipefail
 W=/tmp/t1220-proof; NET=t1220-net; HERE=$(cd "$(dirname "$0")" && pwd)
 D() { sudo -n docker "$@"; }
-PW() { python3 -c "import secrets;print(secrets.token_hex(12))"; }
 G() { D exec "t1220-grafana-$1" curl -s -H 'X-Forwarded-Email: ops@generation.one' "http://127.0.0.1:3000$2"; }
 case "${1:-}" in
 up)
   OLD=$(readlink -f "$2"); NEW=$(readlink -f "$3")
   [ -e "$W" ] && { echo "$W exists: run '$0 down' first"; exit 1; }
   IMG_G=$(D inspect grafana --format '{{.Image}}'); IMG_L=$(D inspect loki --format '{{.Image}}')
-  mkdir -p "$W"; D network create --internal $NET >/dev/null
+  mkdir -p "$W"; chmod 700 "$W"; D network create --internal $NET >/dev/null
+  trap 'echo "up failed: tearing down"; "$0" down' ERR
+  [ "$(D network inspect $NET --format '{{.Internal}}')" = true ] || { echo "network $NET is not internal"; exit 1; }
   sudo -n cat /opt/telemetry-stack/loki-config.yaml > $W/loki-config.yaml
   D run -d --name t1220-loki --network $NET --memory 512m --tmpfs /tmp/loki:rw,mode=1777,size=300m \
     -v $W/loki-config.yaml:/etc/loki/local-config.yaml:ro "$IMG_L" -config.file=/etc/loki/local-config.yaml >/dev/null
   for v in old new; do
     mkdir -p $W/$v/prov/alerting $W/$v/prov/datasources $W/$v/www/cgi-bin $W/$v/data
-    sudo -n cp -a /var/lib/docker/volumes/telemetry-stack_grafana_storage/_data/. $W/$v/data/; sudo -n chmod -R a+rwX $W/$v/data
+    sudo -n cp -a /var/lib/docker/volumes/telemetry-stack_grafana_storage/_data/. $W/$v/data/; sudo -n chown -R 472:0 $W/$v/data; sudo -n chmod -R u+rwX,go-rwx $W/$v/data
     sudo -n cat /opt/telemetry-stack/grafana/provisioning/datasources/all.yaml | sed 's#http://loki:3100#http://t1220-loki:3100#' > $W/$v/prov/datasources/all.yaml
     cp "$([ $v = old ] && echo "$OLD" || echo "$NEW")" $W/$v/prov/alerting/local-critical-log-alerts.yaml
     cat > $W/$v/prov/alerting/contact.yaml <<EOF
@@ -76,21 +80,27 @@ EOF
       -v $W/$v/data:/var/lib/grafana -v $W/$v/prov:/etc/grafana/provisioning "$IMG_G" >/dev/null
   done
   for i in $(seq 1 60); do sleep 2; c=$(D run --rm --network $NET --entrypoint curl "$IMG_G" -s -o /dev/null -w '%{http_code}' http://t1220-loki:3100/ready || true); [ "$c" = 200 ] && break; done; echo "loki ready=$c after ~$((i*2)) s"
+  [ "$c" = 200 ] || { echo "loki never became ready (last answer: $c)"; exit 1; }
   for v in old new; do
     for i in $(seq 1 60); do sleep 2; c=$(D exec t1220-grafana-$v curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health || true); [ "$c" = 200 ] && break; done; echo "grafana-$v health=$c after ~$((i*2)) s"
     # GUARD: every address in this Grafana's alerting config must be its own throwaway receiver, or nothing is pushed.
     G $v /api/alertmanager/grafana/config/api/v1/alerts | python3 -c "
 import json,sys
 want='http://t1220-recv-$v:8080/'; urls=[]
-def walk(o):
+def walk(o, path=''):
+    # every string anywhere in the config that looks like an address or an integration setting is collected
     if isinstance(o,dict):
-        for k,x in o.items():
-            if k.lower()=='url' and isinstance(x,str): urls.append(x)
-            else: walk(x)
-    elif isinstance(o,list): [walk(x) for x in o]
-walk(json.load(sys.stdin))
+        for k,x in o.items(): walk(x, path+'/'+str(k))
+    elif isinstance(o,list):
+        for n,x in enumerate(o): walk(x, path+'/'+str(n))
+    elif isinstance(o,str) and ('://' in o or '@' in o):
+        urls.append(o)
+cfg=json.load(sys.stdin)
+walk(cfg)
+kinds=sorted({c.get('type') for r in cfg.get('alertmanager_config',{}).get('receivers',[]) for c in r.get('grafana_managed_receiver_configs',[])})
+if kinds!=['webhook']: urls.append('integration types other than webhook: %s' % kinds)
 bad=[u for u in urls if not u.startswith(want)]
-print('  guard grafana-$v: %d webhook address(es), all throwaway: %s' % (len(urls), not bad and bool(urls)))
+print('  guard grafana-$v: %d address string(s), integrations %s, all throwaway: %s' % (len(urls), kinds, not bad and bool(urls)))
 sys.exit(1 if (bad or not urls) else 0)" || { echo "GUARD FAILED for grafana-$v: tearing down"; "$0" down; exit 1; }
   done
   for v in old new; do G $v /api/v1/provisioning/alert-rules | python3 -c "import json,sys;r=json.load(sys.stdin);print('  grafana-$v rules:',len(r),sorted(x['uid'] for x in r if x['uid'].startswith('local-critical')))"; done ;;

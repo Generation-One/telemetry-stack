@@ -41,6 +41,8 @@ for row, exp in expect.items():
         if (l.get('alert_code') or None) != code: problems.append(f'code {l.get("alert_code")} not {code}')
         if (code is None) != ('CODE MISSING' in a['summary']): problems.append('CODE MISSING flag wrong')
         if code and code not in a['summary']: problems.append('code not in summary')
+        if code and l.get('alert_name') and l['alert_name'] not in a['summary']: problems.append('alert_name not in summary')
+        if code and not l.get('alert_name'): problems.append('no alert_name label')
         want_env = None if row in prod_rows else 'test'
         if l.get('env') != want_env: problems.append(f'env {l.get("env")} not {want_env}')
         if need_resolved and 'resolved' not in a['statuses']: problems.append('never resolved')

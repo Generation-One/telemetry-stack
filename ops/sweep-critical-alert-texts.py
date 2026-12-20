@@ -26,7 +26,7 @@ import sys
 CALL = re.compile(r'(\.Critical\(|\bLogCritical\(|\.Log\(\s*LogLevel\.Critical\s*,)')
 EVENT_DECL = re.compile(r'EventId\s+(\w+)\s*=\s*new\s*(?:EventId)?\s*\(\s*(\d+)\s*,\s*"([^"]+)"')
 NAME_CODE = re.compile(r'\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+ \(7[3-7]\d\d\)')
-# Hub.Libraries (PR #95 head 73a55f3) writes "{EventName} ({EventCode}): ..." with an ENUM name and an int code. Core's LogSafetyFilterSink
+# Hub.Libraries (PR #95 head 77fb93ad) writes "{EventName} ({EventCode}): ..." with an ENUM name and an int code. Core's LogSafetyFilterSink
 # keeps enums and ints (IsSafePrimitive), so these render as "PAYOUT_HELD (7306): ..." and count as shaped. A string name would be redacted.
 NAME_CODE_TEMPLATE = re.compile(r'^\s*\{EventName\} \(\{EventCode\}\)')
 NAME_ONLY = re.compile(r'\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,}\b')

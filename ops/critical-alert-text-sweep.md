@@ -8,17 +8,17 @@ its own rows at its next re-pin**, by putting `NAME (code)` at the start of the 
 
 **What it covers.** Every Critical / Fatal alert-class log call in NOC 74xx, Hub.Libraries 73xx, Coop 75xx (and the Coop's 73xx
 calls), Hub 76xx and DSP 77xx. A call counts as shaped only when its message template holds the name and the number together.
-Of the 73 calls found, 7 are shaped, all in Hub.Libraries PR #95 (the 7307 and 7308 texts in `MonthlyMinimumService` and the three `PayoutExecutionService` fallback logs, which build `{EventName} ({EventCode})` from an enum and an int; Core's log filter keeps enums and ints, so they print as `PAYOUT_HELD (7306)`); the other 66 are listed.
+Of the 73 calls found, 16 are shaped, all in Hub.Libraries PR #95 (the 7307 and 7308 texts in `MonthlyMinimumService`, the nine `LoggingSettlementAlerts` texts, and the three `PayoutExecutionService` fallback logs, which build `{EventName} ({EventCode})` from an enum and an int; Core's log filter keeps enums and ints, so they print as `PAYOUT_HELD (7306)`; the sweep does not check that the name argument is an enum, so a future string there would be redacted in Production and still count as shaped here); the other 57 are listed.
 
-**Read from:** G1.Hub.Libraries `origin/fix/t1220-hl-7307-hold-failure-alert` (PR #95, head 73a55f3); G1.Merchant.Coop
-`378a1722` (branch `feat/t1220-coop-erased-notice-flag`, which adds 7529 and 7530); G1.Merchant.Hub, G1.Noc.Global, G1.Dsp and
+**Read from:** G1.Hub.Libraries `origin/fix/t1220-hl-7307-hold-failure-alert` (PR #95, head 77fb93ad); G1.Merchant.Coop
+`f29362d` (branch `feat/t1220-coop-erased-notice-flag`, which adds 7529 and 7530; it was 378a1722 before a rebase); G1.Merchant.Hub, G1.Noc.Global, G1.Dsp and
 G1.Dsp.Coop at `origin/main`, on 20 Dec 2026. Line numbers are from those commits and move as the services change.
 
 **Regenerate** (needs a clone of each repo under `--repos-dir`; `--markdown` writes this table, without it the script prints every call, shaped or not):
 
 ```
 python3 ops/sweep-critical-alert-texts.py --markdown --repos-dir /home/hitchhiker/repos \
-  G1.Hub.Libraries=origin/fix/t1220-hl-7307-hold-failure-alert G1.Merchant.Coop=378a1722 G1.Merchant.Hub=origin/main \
+  G1.Hub.Libraries=origin/fix/t1220-hl-7307-hold-failure-alert G1.Merchant.Coop=f29362d G1.Merchant.Hub=origin/main \
   G1.Noc.Global=origin/main G1.Dsp=origin/main G1.Dsp.Coop=origin/main > ops/critical-alert-text-sweep.md
 ```
 (The header above is added by hand.) Where a call's code is chosen at run time (`fallbackEvent`, the DSP pricing `eventId`), the Code column lists the codes it can take.
@@ -27,19 +27,10 @@ python3 ops/sweep-critical-alert-texts.py --markdown --repos-dir /home/hitchhike
 place it by class: until its text carries the code, its alert lands in "CRITICAL other". (2) The NOC has its own
 `G1.Payments.Services.Payouts.PayoutExecutionService`; the 73xx rule names HL's class by its full name, so the NOC one is not mistaken for it.
 
-73 Critical call(s) in the 73xx-77xx services; 7 carry "NAME (code)" in their text; 66 do not.
+73 Critical call(s) in the 73xx-77xx services; 16 carry "NAME (code)" in their text; 57 do not.
 
 | Block | Code | Repo | File:line | Class (Loki scope) | `NAME (code)` in the text? | The text shows |
 |---|---|---|---|---|---|---|
-| 73xx | 7301 SETTLEMENT_SPLIT_ABANDONED | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:99` | `LoggingSettlementAlerts` | **no** | no code, no name |
-| 73xx | 7303 SETTLEMENT_SPLITS_BEFORE_SWITCH | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:107` | `LoggingSettlementAlerts` | **no** | no code, no name |
-| 73xx | 7302 COOP_BOOKS_GAP | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:115` | `LoggingSettlementAlerts` | **no** | no code, no name |
-| 73xx | 7304 RECIPIENT_OWES | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:125` | `LoggingSettlementAlerts` | **no** | no code, no name |
-| 73xx | 7305 PAYOUT_REVERSED | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:133` | `LoggingSettlementAlerts` | **no** | no code, no name |
-| 73xx | 7306 PAYOUT_HELD | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:143` | `LoggingSettlementAlerts` | **no** | no code, no name |
-| 73xx | 7306 PAYOUT_HELD | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:151` | `LoggingSettlementAlerts` | **no** | no code, no name |
-| 73xx | 7306 PAYOUT_HELD | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:157` | `LoggingSettlementAlerts` | **no** | no code, no name |
-| 73xx | 7307 SETTLEMENT_CARD_FEE_MODE_MISSING | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:165` | `LoggingSettlementAlerts` | **no** | no code, no name |
 | 73xx | 7307 SETTLEMENT_CARD_FEE_MODE_MISSING | G1.Merchant.Coop | `G1.Merchant.Coop/Services/Documents/MerchantCoopDocumentService.cs:1343` | `MerchantCoopDocumentService` | **no** | no code, no name |
 | 73xx | 7307 SETTLEMENT_CARD_FEE_MODE_MISSING | G1.Merchant.Coop | `G1.Merchant.Coop/Services/Payments/RefundProcessor.cs:766` | `RefundProcessor` | **no** | no code, no name |
 | 74xx | 7401 NOC_DUPLICATE_PAYMENT | G1.Noc.Global | `G1.Payments/Records/INocMoneyAlerts.cs:104` | `LoggingNocMoneyAlerts` | **no** | no code, no name |
