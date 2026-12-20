@@ -65,8 +65,10 @@ policies:
         group_interval: 5m
         repeat_interval: 4h
 EOF
-    printf '#!/bin/sh\necho "Content-type: text/plain"; echo\n{ date -u +%%FT%%TZ; cat; echo; } >> /www/received.log\necho ok\n' > $W/$v/www/cgi-bin/alert
-    chmod 755 $W/$v/www/cgi-bin/alert; : > $W/$v/www/received.log; chmod 666 $W/$v/www/received.log; chmod 777 $W/$v/www
+    # one file per POST: two posts that arrive together would interleave in a single appended log (busybox cat writes in 8 KB pieces)
+    mkdir -p $W/$v/www/cgi-bin $W/$v/www/posts
+    printf '#!/bin/sh\necho "Content-type: text/plain"; echo\ncat > /www/posts/$(date -u +%%s).$$\necho ok\n' > $W/$v/www/cgi-bin/alert
+    chmod 755 $W/$v/www/cgi-bin/alert; chmod 777 $W/$v/www $W/$v/www/posts
     D run -d --name t1220-recv-$v --network $NET --memory 32m --entrypoint /bin/httpd -v $W/$v/www:/www prom/prometheus -f -v -p 8080 -h /www >/dev/null
     D run -d --name t1220-grafana-$v --network $NET --memory 512m \
       -e GF_AUTH_PROXY_ENABLED=true -e GF_AUTH_PROXY_HEADER_NAME=X-Forwarded-Email -e GF_AUTH_PROXY_HEADER_PROPERTY=email \
@@ -96,10 +98,10 @@ push)
   IP=$(D inspect t1220-loki --format '{{(index .NetworkSettings.Networks "'$NET'").IPAddress}}'); shift
   python3 "$HERE/synthetic-critical-lines.py" "http://$IP:3100" dev "$@" ;;
 show)
-  echo "=== OLD rules (origin/master, T-1219) ==="; python3 "$HERE/check-critical-alert-proof.py" $W/old/www/received.log --show
-  echo; echo "=== NEW rules ==="; python3 "$HERE/check-critical-alert-proof.py" $W/new/www/received.log --show
-  echo; for v in old new; do echo "webhook posts to the throwaway receiver ($v): $(grep -c '^{' $W/$v/www/received.log)"; done ;;
-check) shift; python3 "$HERE/check-critical-alert-proof.py" $W/new/www/received.log "$@" ;;
+  echo "=== OLD rules (origin/master, T-1219) ==="; python3 "$HERE/check-critical-alert-proof.py" $W/old/www/posts --show
+  echo; echo "=== NEW rules ==="; python3 "$HERE/check-critical-alert-proof.py" $W/new/www/posts --show
+  echo; for v in old new; do echo "webhook posts to the throwaway receiver ($v): $(ls $W/$v/www/posts | wc -l)"; done ;;
+check) shift; python3 "$HERE/check-critical-alert-proof.py" $W/new/www/posts "$@" ;;
 down)
   for n in t1220-grafana-old t1220-grafana-new t1220-recv-old t1220-recv-new t1220-loki; do D rm -f $n >/dev/null 2>&1 || true; done
   D network rm $NET >/dev/null 2>&1 || true

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Reads a throwaway receiver's log (the webhook posts of a throwaway Grafana) and checks each synthetic row of
+"""Reads a throwaway receiver's posts directory (one file per webhook POST of a throwaway Grafana) and checks each synthetic row of
 ops/synthetic-critical-lines.py: the block rule it landed in, its code (or CODE MISSING), the env route, firing and resolved.
-usage: check-critical-alert-proof.py <received.log> [--show] [--resolved]
+usage: check-critical-alert-proof.py <posts dir> [--show] [--resolved]
   --show      print what each row did, without pass/fail (used for the OLD rules, to show the gap)
   --resolved  also require a 'resolved' post for every alert that fired
 """
@@ -11,10 +11,14 @@ prod_rows = {'P1'}   # rows pushed with deployment_environment_name=prod: they t
 here = os.path.dirname(os.path.abspath(__file__))
 expect = json.loads(subprocess.check_output([sys.executable, os.path.join(here, 'synthetic-critical-lines.py'), '--expect']))
 alerts = {}
-for line in open(log):
-    line = line.strip()
-    if not line.startswith('{'): continue
-    for a in json.loads(line).get('alerts', []):
+# The receiver writes every POST body to its own file. A body can hold raw newlines, so parse with strict=False.
+text = '\n'.join(open(os.path.join(log, f), errors='replace').read() for f in sorted(os.listdir(log)))
+starts = [m.start() for m in re.finditer(r'\{"receiver"', text)] + [len(text)]
+for i in range(len(starts) - 1):
+    try: post = json.JSONDecoder(strict=False).raw_decode(text, starts[i])[0]
+    except ValueError: continue
+    for a in post.get('alerts', []):
+        if not a['labels'].get('alertname', '').startswith('Local Critical'): continue   # the copied live-probe rules also post here
         fp = a.get('fingerprint') or json.dumps(a['labels'], sort_keys=True)
         e = alerts.setdefault(fp, dict(labels=a['labels'], summary=a.get('annotations', {}).get('summary', ''), statuses=[]))
         e['statuses'].append(a['status'])
