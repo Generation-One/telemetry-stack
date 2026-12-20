@@ -8,9 +8,9 @@ its own rows at its next re-pin**, by putting `NAME (code)` at the start of the 
 
 **What it covers.** Every Critical / Fatal alert-class log call in NOC 74xx, Hub.Libraries 73xx, Coop 75xx (and the Coop's 73xx
 calls), Hub 76xx and DSP 77xx. A call counts as shaped only when its message template holds the name and the number together.
-Of the calls found, one is shaped (the 7308 hold-failure text in Hub.Libraries PR #95); the rest are listed.
+Of the 73 calls found, 7 are shaped, all in Hub.Libraries PR #95 (the 7307 and 7308 texts in `MonthlyMinimumService` and the three `PayoutExecutionService` fallback logs, which build `{EventName} ({EventCode})` from an enum and an int; Core's log filter keeps enums and ints, so they print as `PAYOUT_HELD (7306)`); the other 66 are listed.
 
-**Read from:** G1.Hub.Libraries `origin/fix/t1220-hl-7307-hold-failure-alert` (PR #95, head 7a0e18d); G1.Merchant.Coop
+**Read from:** G1.Hub.Libraries `origin/fix/t1220-hl-7307-hold-failure-alert` (PR #95, head 73a55f3); G1.Merchant.Coop
 `378a1722` (branch `feat/t1220-coop-erased-notice-flag`, which adds 7529 and 7530); G1.Merchant.Hub, G1.Noc.Global, G1.Dsp and
 G1.Dsp.Coop at `origin/main`, on 20 Dec 2026. Line numbers are from those commits and move as the services change.
 
@@ -27,13 +27,10 @@ python3 ops/sweep-critical-alert-texts.py --markdown --repos-dir /home/hitchhike
 place it by class: until its text carries the code, its alert lands in "CRITICAL other". (2) The NOC has its own
 `G1.Payments.Services.Payouts.PayoutExecutionService`; the 73xx rule names HL's class by its full name, so the NOC one is not mistaken for it.
 
-73 Critical call(s) in the 73xx-77xx services; 1 carry "NAME (code)" in their text; 72 do not.
+73 Critical call(s) in the 73xx-77xx services; 7 carry "NAME (code)" in their text; 66 do not.
 
 | Block | Code | Repo | File:line | Class (Loki scope) | `NAME (code)` in the text? | The text shows |
 |---|---|---|---|---|---|---|
-| 73xx | 7307 SETTLEMENT_CARD_FEE_MODE_MISSING | G1.Hub.Libraries | `G1.Hub.Payments/Lines/MonthlyMinimumService.cs:242` | `MonthlyMinimumService` | **no** | no code, no name |
-| 73xx | 7307 SETTLEMENT_CARD_FEE_MODE_MISSING | G1.Hub.Libraries | `G1.Hub.Payments/Lines/MonthlyMinimumService.cs:251` | `MonthlyMinimumService` | **no** | no code, no name |
-| 73xx | 7307 SETTLEMENT_CARD_FEE_MODE_MISSING | G1.Hub.Libraries | `G1.Hub.Payments/Lines/MonthlyMinimumService.cs:261` | `MonthlyMinimumService` | **no** | no code, no name |
 | 73xx | 7301 SETTLEMENT_SPLIT_ABANDONED | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:99` | `LoggingSettlementAlerts` | **no** | no code, no name |
 | 73xx | 7303 SETTLEMENT_SPLITS_BEFORE_SWITCH | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:107` | `LoggingSettlementAlerts` | **no** | no code, no name |
 | 73xx | 7302 COOP_BOOKS_GAP | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:115` | `LoggingSettlementAlerts` | **no** | no code, no name |
@@ -43,9 +40,6 @@ place it by class: until its text carries the code, its alert lands in "CRITICAL
 | 73xx | 7306 PAYOUT_HELD | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:151` | `LoggingSettlementAlerts` | **no** | no code, no name |
 | 73xx | 7306 PAYOUT_HELD | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:157` | `LoggingSettlementAlerts` | **no** | no code, no name |
 | 73xx | 7307 SETTLEMENT_CARD_FEE_MODE_MISSING | G1.Hub.Libraries | `G1.Hub.Payments/Splits/ISettlementAlerts.cs:165` | `LoggingSettlementAlerts` | **no** | no code, no name |
-| 73xx | 7305 PAYOUT_REVERSED or 7306 PAYOUT_HELD | G1.Hub.Libraries | `G1.Hub.Payments/Tasks/PayoutExecutionService.cs:549` | `PayoutExecutionService` | **no** | no code, no name |
-| 73xx | 7305 PAYOUT_REVERSED or 7306 PAYOUT_HELD | G1.Hub.Libraries | `G1.Hub.Payments/Tasks/PayoutExecutionService.cs:602` | `PayoutExecutionService` | **no** | no code, no name |
-| 73xx | 7305 PAYOUT_REVERSED or 7306 PAYOUT_HELD | G1.Hub.Libraries | `G1.Hub.Payments/Tasks/PayoutExecutionService.cs:625` | `PayoutExecutionService` | **no** | no code, no name |
 | 73xx | 7307 SETTLEMENT_CARD_FEE_MODE_MISSING | G1.Merchant.Coop | `G1.Merchant.Coop/Services/Documents/MerchantCoopDocumentService.cs:1343` | `MerchantCoopDocumentService` | **no** | no code, no name |
 | 73xx | 7307 SETTLEMENT_CARD_FEE_MODE_MISSING | G1.Merchant.Coop | `G1.Merchant.Coop/Services/Payments/RefundProcessor.cs:766` | `RefundProcessor` | **no** | no code, no name |
 | 74xx | 7401 NOC_DUPLICATE_PAYMENT | G1.Noc.Global | `G1.Payments/Records/INocMoneyAlerts.cs:104` | `LoggingNocMoneyAlerts` | **no** | no code, no name |

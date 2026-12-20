@@ -26,6 +26,9 @@ import sys
 CALL = re.compile(r'(\.Critical\(|\bLogCritical\(|\.Log\(\s*LogLevel\.Critical\s*,)')
 EVENT_DECL = re.compile(r'EventId\s+(\w+)\s*=\s*new\s*(?:EventId)?\s*\(\s*(\d+)\s*,\s*"([^"]+)"')
 NAME_CODE = re.compile(r'\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+ \(7[3-7]\d\d\)')
+# Hub.Libraries (PR #95 head 73a55f3) writes "{EventName} ({EventCode}): ..." with an ENUM name and an int code. Core's LogSafetyFilterSink
+# keeps enums and ints (IsSafePrimitive), so these render as "PAYOUT_HELD (7306): ..." and count as shaped. A string name would be redacted.
+NAME_CODE_TEMPLATE = re.compile(r'^\s*\{EventName\} \(\{EventCode\}\)')
 NAME_ONLY = re.compile(r'\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,}\b')
 
 
@@ -183,7 +186,7 @@ def scan(repos_dir, specs):
             cand = ([d for d in cand if d['file'] == s['file']] or [d for d in cand if d['repo'] == s['repo']] or cand)
             if cand:
                 s['code'], s['name'] = cand[0]['code'], cand[0]['name']
-        s['shaped'] = bool(NAME_CODE.search(s['text']))
+        s['shaped'] = bool(NAME_CODE.search(s['text']) or NAME_CODE_TEMPLATE.search(s['text']))
         found = None if s['shaped'] else NAME_ONLY.search(s['text'])
         s['bare_name'] = found.group(0) if found else None
     return sites
