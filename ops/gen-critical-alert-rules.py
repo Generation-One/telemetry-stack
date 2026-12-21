@@ -22,8 +22,9 @@ BLOCKS = [
  ('76xx', 'Merchant Hub alerts (co-op order notice, pending payment, documents, erasure relay)', '76xx',
   ['LoggingHubCoopNoticeAlerts', 'PendingPaymentCheckGuard', 'CoopOrderNotificationWorker', 'LoggingHubErasureAlerts',
    'G1.Merchant.Hub.Domains.Documents.RestaurantDocumentService'], '76..'),
- ('77xx', 'DSP operator alerts (platform pricing, refund credit notes, receipts, re-offer cap)', '77xx',
+ ('77xx', 'DSP operator alerts (platform pricing, refund credit notes, receipts, re-offer cap, order-state webhook)', '77xx',
   ['LoggingPlatformPricingAlerts', 'LoggingDspRefundAlerts', 'LoggingDispatchAlerts', 'LoggingDspReceiptAlerts',
+   'LoggingDspOrderWebhookAlerts',
    'G1.Dsp.Domains.Dispatch.Providers.Pricing.PlatformPriceProvider', 'G1.Dsp.Domains.Documents.DspDocumentService'], '77..'),
 ]
 ALL_SCOPES = '|'.join('|'.join(b[3]) for b in BLOCKS)
