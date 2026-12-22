@@ -9,7 +9,7 @@ usage: synthetic-critical-lines.py <loki base url> <env: dev|prod> [row ...]    
 """
 import json, sys, time, urllib.request
 
-LO, HL, COOP, HUB, DSP = 'merchant-coop', 'merchant-coop', 'merchant-coop', 'merchant', 'dsp'
+LO, HL, COOP, HUB, DSP, DSPCOOP = 'merchant-coop', 'merchant-coop', 'merchant-coop', 'merchant', 'dsp', 'dsp-coop'
 # row: (service, version, scope_name, severity, text, old-Core EventId (id, name) or None, expect)
 # expect: (block, code) | (block, None) = lands in the block of its class and says CODE MISSING | None = no alert at all
 CASES = {
@@ -36,7 +36,15 @@ CASES = {
  'X3': (COOP, '3.0.0-dev.23', 'G1.Hub.Payments.Lines.MonthlyMinimumService', 'Fatal', 'SYNTHETIC TEST t1220 X3: ' + 'a long text before the code, ' * 8 + 'then PAYOUT_HELD (7306): the code is found far into the line', None, ('73xx', '7306')),
  'N1': ('global-noc', '3.0.0-dev.14', 'G1.Payments.Services.Payouts.PayoutExecutionService', 'Fatal', 'SYNTHETIC TEST t1220 N1: the NOC has a class of the same name as HL\'s PayoutExecutionService; no code, so it must go to "other"', None, ('other', None)),
  'N2': (DSP, '3.0.0-dev.17', 'G1.Dsp.Domains.Orders.Services.SomeOtherService', 'Fatal', 'SYNTHETIC TEST t1220 N2: a Fatal line from a class the rules do not know, no code', None, ('other', None)),
- 'N3': (HUB, '3.0.0-dev.16', 'Some.Other.Unknown.Logger', 'Fatal', 'SOME_OTHER_THING (9999): SYNTHETIC TEST t1220 N3: a code outside 73xx-77xx from an unknown class', None, ('other', None)),
+ 'N3': (HUB, '3.0.0-dev.16', 'Some.Other.Unknown.Logger', 'Fatal', 'SOME_OTHER_THING (9999): SYNTHETIC TEST t1220 N3: a code outside 73xx-79xx from an unknown class', None, ('other', None)),
+ 'B78': (DSPCOOP, '3.0.0-dev.1', 'G1.Dsp.Coop.Services.SomeFutureService', 'Fatal', 'DSPCOOP_FUTURE_ALERT (7800): SYNTHETIC TEST t1220 B78: Dsp.Coop 78xx code shows code and name in other (TEST)', None, ('other', '7800')),
+ 'C790': (DSPCOOP, '3.0.0-dev.1', 'G1.DataBase.Services.DatabaseMigrationHostedService', 'Fatal', 'CORE_DB_MIGRATION_FAILED (7900): SYNTHETIC TEST t1220 C790: Database migration failed (TEST). Application will exit.', None, ('other', '7900')),
+ 'C791': (DSPCOOP, '3.0.0-dev.1', 'G1.DataBase.Services.DatabaseMigrationHostedService', 'Fatal', 'CORE_DB_INIT_FAILED (7901): SYNTHETIC TEST t1220 C791: Critical error during database initialization (TEST). Application will exit.', None, ('other', '7901')),
+ 'C792': (DSPCOOP, '3.0.0-dev.1', 'G1.Api.Common.Signatures.Validators.Rfc9421RequestSignatureValidator', 'Fatal', 'CORE_SIGNING_STORE_CONFIG_FAULT (7902): SYNTHETIC TEST t1220 C792: Signing store configuration fault during startup (TEST); refusing the request with 500', None, ('other', '7902')),
+ 'C793': (DSPCOOP, '3.0.0-dev.1', 'G1.Api.Common.Authentication.OIDC.Zitadels.ZitadelUserDbTokenValidationProcessor', 'Fatal', 'CORE_USER_DB_STORE_CONFIG_FAULT (7903): SYNTHETIC TEST t1220 C793: User DB store configuration fault during auth (TEST); refusing the request with 500', None, ('other', '7903')),
+ 'D795': (DSPCOOP, '3.0.0-dev.1', 'G1.Dsp.Coop.Signatures.DspCoopRequestSignatureValidator', 'Fatal', 'DSPCOOP_SIGNING_STORE_FAULT (7950): SYNTHETIC TEST t1220 D795: Signing store fault in Dsp.Coop (TEST)', None, ('other', '7950')),
+ 'D796': (DSPCOOP, '3.0.0-dev.1', 'G1.Dsp.Coop.Services.SomeCoopService', 'Fatal', 'DSPCOOP_RESERVED_END_FAULT (7969): SYNTHETIC TEST t1220 D796: Upper edge of Dsp.Coop 7950-7969 block (TEST)', None, ('other', '7969')),
+ 'X4': (COOP, '3.0.0-dev.23', 'G1.Hub.Payments.Splits.LoggingSettlementAlerts', 'Fatal', 'CORE_DB_MIGRATION_FAILED (7900): SYNTHETIC TEST t1220 X4: a class of the 73xx list logs a 79xx code: the code decides, so this goes to other and only there', None, ('other', '7900')),
  'N4': (COOP, '3.0.0-dev.23', 'G1.Hub.Payments.Tasks.PayoutExecutionService', 'Error', 'PAYOUT_HELD (7306): SYNTHETIC TEST t1220 N4: an Error-level line with a code is not Critical: no alert', None, None),
  'P1': (COOP, '3.0.0-dev.23', 'G1.Hub.Payments.Lines.MonthlyMinimumService', 'Fatal', 'SETTLEMENT_CARD_FEE_MODE_MISSING (7307): SYNTHETIC TEST t1220 P1: a prod-environment line takes the live route (no env=test label)', None, ('73xx', '7307')),
  'D1': (COOP, '3.0.0-dev.23', 'G1.Hub.Payments.Lines.MonthlyMinimumService', 'Fatal', 'SETTLEMENT_CARD_FEE_MODE_HOLD_FAILED (7308): SYNTHETIC TEST t1220 D1: the same line twice with two thread numbers is ONE alert', None, ('73xx', '7308')),

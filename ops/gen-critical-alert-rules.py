@@ -5,9 +5,10 @@
 # Seen (22 Dec, T-1222): the dev1 Merchant Co-op on Platform.Core 3.0.0-dev.14 still sends them on its 7301 line, with no
 # NAME (code) in the text; no line from a service on Core dev.7 to dev.10 was seen with them (DSP lines, T-1220). Each rule reads
 # the alert code from the message TEXT, in the form "CLOSED_EVENT_NAME (7308)" (anywhere in the line), and falls back to
-# EventId_Id for a service still on an older Core. The block of a line is decided by its code (73.. to 77..); a line with no
-# code is put in the block of its logging CLASS (scope_name) and the alert says CODE MISSING. Anything else Critical is
-# caught by the sixth rule. ops/sweep-critical-alert-texts.py lists every Critical call whose text lacks "NAME (code)".
+# EventId_Id for a service still on an older Core. The block of a line is decided by its code: 73.. to 77.. go to their
+# block rule; 78.. and 79.. (Dsp.Coop 78xx and 7950-7969, Platform.Core 7900-7919) go to the sixth ("other") rule with
+# their code and name shown. A line with no 73xx-79xx code goes to the block of its logging CLASS (scope_name) and says
+# CODE MISSING; anything else Critical is caught by the sixth rule. ops/sweep-critical-alert-texts.py lists 73xx-77xx calls.
 import sys
 
 # (block, what, EventId range, classes, code pattern). A class is matched as the END of scope_name, so a bare class name also
@@ -31,12 +32,12 @@ BLOCKS = [
 ALL_SCOPES = '|'.join('|'.join(b[3]) for b in BLOCKS)
 
 # Stage 1: read "NAME (code)" out of the text (a line without it passes unchanged, with no error).
-RX = r'regexp `(?P<rx_name>[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+) \((?P<rx_code>7[3-7]\d\d)\)`'
+RX = r'regexp `(?P<rx_name>[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+) \((?P<rx_code>7[3-9]\d\d)\)`'
 # Stage 2: the code and name come from the text, else from EventId_* (older Core); event = the line without its thread number
 # "(7) " and without a leading "NAME (code): ", cut at 140 characters (the dedupe key).
 LF = ('label_format alert_code=`{{ if .rx_code }}{{ .rx_code }}{{ else }}{{ .EventId_Id }}{{ end }}`, '
       'alert_name=`{{ if .rx_name }}{{ .rx_name }}{{ else }}{{ .EventId_Name }}{{ end }}`, '
-      'event=`{{ substr 0 140 (regexReplaceAll "^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+ \\\\(7[3-7]\\\\d\\\\d\\\\):?\\\\s*" '
+      'event=`{{ substr 0 140 (regexReplaceAll "^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+ \\\\(7[3-9]\\\\d\\\\d\\\\):?\\\\s*" '
       '(regexReplaceAll "^\\\\(\\\\s*\\\\d+\\\\)\\\\s*" __line__ "") "") }}`')
 LBL = 'service_name, deployment_environment_name, service_tenant_name, scope_name, event, alert_code, alert_name'
 
@@ -100,9 +101,10 @@ out = ["""# Critical log alerts (T-1219, Dec 2026; reworked in T-1220 for Core 3
 # THE CODE IS READ FROM THE MESSAGE TEXT. A service may not send EventId_Id / EventId_Name (seen: DSP lines on Core dev.7 to
 # dev.10 do not; the dev1 Merchant Co-op on Core dev.14 does, on its 7301 line, with no code in the text), so a service puts
 # "CLOSED_EVENT_NAME (7308)" in the text of each Critical line and the rules read it from there (EventId_Id is the fallback).
-# - The block is decided by the code (73.. to 77..), whatever class logged the line.
-# - A line with no code in its text lands in the block of its logging CLASS (scope_name) and says CODE MISSING.
-# - The sixth rule takes any other Fatal line (no code, class unknown), so nothing Critical that reaches Loki goes unseen.
+# - The block is decided by the code: 73.. to 77.. go to their block rule; 78.. and 79.. (Dsp.Coop 78xx and 7950-7969,
+#   Platform.Core 7900-7919) go to the sixth ("other") rule with their code and name shown, whatever class logged the line.
+# - A line with no 73xx-79xx code in its text lands in the block of its logging CLASS (scope_name) and says CODE MISSING.
+# - The sixth rule also takes any other Fatal line (no 73xx-79xx code, class unknown), so nothing Critical goes unseen.
 # - Fires at once for 5 minutes per distinct line (the text without its thread number and without a leading "NAME (code): ",
 #   cut at 140 characters), then clears itself. A "resolved" message means the line left the 5 minute window, NOT that the
 #   problem is fixed.
@@ -117,11 +119,11 @@ groups:
     interval: 1m
     rules:"""]
 for blk, what, ids, classes, code in BLOCKS:
-    filt = f'(alert_code=~"{code}" or (alert_code!~"7[3-7].." and scope_name=~"{classes_re(classes)}"))'
+    filt = f'(alert_code=~"{code}" or (alert_code!~"7[3-9].." and scope_name=~"{classes_re(classes)}"))'
     out.append(rule('local-critical-' + blk, f'Local Critical alert {blk}', blk, f'{what}: codes {ids}.', filt))
-out.append(rule('local-critical-other', 'Local Critical log line outside 73xx-77xx', 'other',
-  'Any other line a Local service wrote at Critical (Fatal), outside the five alert blocks: it carries no 73xx-77xx code and its class is not one this rule file knows (an unhandled error, a class that logs more than one block, or an alert class not added here yet).',
-  f'alert_code!~"7[3-7].." and scope_name!~"{classes_re([ALL_SCOPES])}"'))
+out.append(rule('local-critical-other', 'Local Critical alert 78xx/79xx and other', 'other',
+  'Critical (Fatal) lines with a 78xx or 79xx code (Platform.Core 7900-7919, Dsp.Coop 78xx and 7950-7969), plus any other Critical line outside the 73xx-77xx blocks whose class is not in those rules (an unhandled error, a class that logs more than one block, or an alert class not added here yet).',
+  f'(alert_code=~"7[89].." or (alert_code!~"7[3-9].." and scope_name!~"{classes_re([ALL_SCOPES])}"))'))
 open(sys.argv[1], 'w').write('\n'.join(out))
 import yaml; d = yaml.safe_load(open(sys.argv[1])); print(len(d['groups'][0]['rules']), 'rules; parses')
 print(d['groups'][0]['rules'][0]['data'][0]['model']['expr'])
