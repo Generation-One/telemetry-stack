@@ -112,3 +112,44 @@ modules:
       valid_status_codes: [200]
       fail_if_body_not_matches_regexp:
         - '"status":"ready"'
+
+  # ---- Daily books check modules (09 step 11a, 12 Dec 2026) ----------------------------------------
+  # Used by the jobs "local-books-check" and "dev1-books-check" (prometheus.yml) against the Global NOC's
+  # anonymous GET /api/health/status (G1.Noc.Global PR #31), which exposes the BOOKS_CHECK item (counts and
+  # UTC dates only; never on /health/ready so a books gap alerts without taking the NOC off Traefik).
+  # The two modules split BOOKS_CHECK's Unhealthy and Degraded states so each gets its own Grafana hold time
+  # (15m for a gap or failed run; 1h for Degraded/Unknown on top of PR #31's 36h staleness threshold) without
+  # double-alerting on a gap or firing a false books-gap alert when DB_CONNECTED is Unhealthy.
+  # Both modules fail closed on non-JSON, missing overallStatus/items, missing BOOKS_CHECK item, or a
+  # BOOKS_CHECK item without status (explicit !has() guards first to avoid CEL's `error && false` trap).
+  # On HTTP != 200 (e.g. 404 before PR #31 deploys, or a down NOC), blackbox skips CEL so
+  # probe_failed_due_to_cel stays 0: no false alerts before deploy, and down NOCs stay on local-probe-down.
+
+  # Fails when BOOKS_CHECK is Unhealthy (BOOKS_CHECK_GAP or BOOKS_CHECK_ERROR) or any unrecognized status,
+  # or when the status body/item is missing or malformed. Passes when BOOKS_CHECK is Healthy, Degraded, or Unknown.
+  health_books_unhealthy:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        !has(body.overallStatus) || !has(body.items) || size(body.items) == 0 ||
+        !body.items.exists(i, has(i.id) && i.id == "BOOKS_CHECK") ||
+        body.items.exists(i, has(i.id) && i.id == "BOOKS_CHECK" &&
+          (!has(i.status) || !(i.status == "Healthy" || i.status == "Degraded" || i.status == "Unknown")))
+
+  # Fails when BOOKS_CHECK is Degraded (BOOKS_CHECK_STALE > 36h, BOOKS_CHECK_NO_REPORT, BOOKS_CHECK_STORE_ERROR)
+  # or stuck Unknown, or when the status body/item is missing or malformed. Passes when BOOKS_CHECK is Healthy
+  # or Unhealthy (Unhealthy is owned by health_books_unhealthy so a gap does not fire two alerts).
+  health_books_degraded:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        !has(body.overallStatus) || !has(body.items) || size(body.items) == 0 ||
+        !body.items.exists(i, has(i.id) && i.id == "BOOKS_CHECK") ||
+        body.items.exists(i, has(i.id) && i.id == "BOOKS_CHECK" &&
+          (!has(i.status) || i.status == "Degraded" || i.status == "Unknown"))

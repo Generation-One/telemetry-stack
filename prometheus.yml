@@ -240,3 +240,33 @@ scrape_configs:
       - labels: { module: health_dsp_empty, box: dev1, kind: dsp, env: test }
         targets: [https://dev1b.generation.one/dsp/api/health/status]
     relabel_configs: *health_relabel
+
+  # Daily books check on the live Global NOC (09 step 11a, 12 Dec 2026; paired with G1.Noc.Global PR #31).
+  # Probes GET /api/health/status through two CEL modules: health_books_unhealthy (gap or failed run -> Grafana
+  # rule local-books-check-unhealthy, 15m, severity=critical) and health_books_degraded (stale > 36h, no report,
+  # or store error -> Grafana rule local-books-check-degraded, 1h, severity=warning). Until PR #31 is live on
+  # srv2, /api/health/status returns 404 and blackbox skips CEL (probe_failed_due_to_cel == 0), so no false alert
+  # fires before rollout.
+  - job_name: 'local-books-check'
+    scrape_interval: 60s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    static_configs:
+      - labels: { module: health_books_unhealthy, box: srv2, kind: noc }
+        targets: [https://noc.generation.one/api/health/status]
+      - labels: { module: health_books_degraded, box: srv2, kind: noc }
+        targets: [https://noc.generation.one/api/health/status]
+    relabel_configs: *health_relabel
+
+  # Daily books check on the test box NOC (dev1, env=test; 09 step 11a, 12 Dec 2026). Uses the same two modules
+  # and routes through the env=test notification policy (repeat_interval: 24h) under the "test box (dev1)" rules.
+  - job_name: 'dev1-books-check'
+    scrape_interval: 60s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    static_configs:
+      - labels: { module: health_books_unhealthy, box: dev1, kind: noc, env: test }
+        targets: [https://fogbox-dev1.generation.one/global-noc/api/health/status]
+      - labels: { module: health_books_degraded, box: dev1, kind: noc, env: test }
+        targets: [https://fogbox-dev1.generation.one/global-noc/api/health/status]
+    relabel_configs: *health_relabel

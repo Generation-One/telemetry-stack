@@ -1,0 +1,1 @@
+{"overallStatus":"Unknown","allRequiredHealthy":false,"items":[{"id":"DB_CONNECTED","name":"MongoDB","description":"MongoDB connection","isRequired":true,"status":"Healthy","statusMessage":"Connected"},{"id":"BOOKS_CHECK","name":"Daily Books Check","description":"Monitors the latest daily books check report for gaps or staleness","isRequired":true,"status":"Unknown"}]}

@@ -95,5 +95,39 @@ check health_strict no-such-fixture.json 0 0
 check health_hub_dsp_none no-such-fixture.json 0 0
 check health_ready no-such-fixture.json 0 -
 
+# daily books check modules (09 step 11a, G1.Noc.Global PR #31)
+# clean run: both modules stay quiet
+check health_books_unhealthy 22-noc-books-clean.json 1
+check health_books_degraded  22-noc-books-clean.json 1
+# planted gap and failed run: only health_books_unhealthy fires (no duplicate Degraded alert)
+check health_books_unhealthy 23-noc-books-planted-gap.json 0
+check health_books_degraded  23-noc-books-planted-gap.json 1
+check health_books_unhealthy 24-noc-books-run-error.json 0
+check health_books_degraded  24-noc-books-run-error.json 1
+# stale (>36h), no report yet, store read error, or stuck Unknown: only health_books_degraded fires
+check health_books_unhealthy 25-noc-books-stale.json 1
+check health_books_degraded  25-noc-books-stale.json 0
+check health_books_unhealthy 26-noc-books-no-report.json 1
+check health_books_degraded  26-noc-books-no-report.json 0
+check health_books_unhealthy 27-noc-books-store-error.json 1
+check health_books_degraded  27-noc-books-store-error.json 0
+check health_books_unhealthy 28-noc-books-unknown.json 1
+check health_books_degraded  28-noc-books-unknown.json 0
+# DB_CONNECTED Unhealthy while BOOKS_CHECK is Healthy: neither books-check alert fires
+check health_books_unhealthy 29-noc-db-down-books-clean.json 1
+check health_books_degraded  29-noc-db-down-books-clean.json 1
+# missing BOOKS_CHECK, missing status, broken schemas, or non-JSON: both fail closed
+for m in health_books_unhealthy health_books_degraded; do
+  check "$m" 30-noc-books-missing.json 0
+  check "$m" 31-noc-books-no-status.json 0
+  check "$m" 13-not-json.txt 0
+  check "$m" 16-no-overall-status.json 0
+  check "$m" 17-unhealthy-empty-items.json 0
+  check "$m" 18-unhealthy-no-items-field.json 0
+  check "$m" 21-empty-object.json 0
+  # HTTP 404 (e.g. before PR #31 deploys, or down NOC): success 0, cel 0 -> no false alert
+  check "$m" no-such-fixture.json 0 0
+done
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
