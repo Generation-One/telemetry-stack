@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Sweep: every Critical log call in Local's money services, and whether its TEXT carries "NAME (code)".
 
-Why (T-1220, 20 Dec 2026): from G1.Platform.Core 3.0.0-dev.7 the log filter drops the EventId before Loki, so a Critical
-line reaches Grafana with no code unless the code is in the message text. The Loki rules in
+Why (T-1220, 20 Dec 2026): a service may not send the EventId to Loki (seen: DSP lines on Core dev.7 to dev.10; the dev1
+Merchant Co-op on Core dev.14 still does), so a Critical line can reach Grafana with no code unless the code is in the message text. The Loki rules in
 grafana/provisioning/alerting/local-critical-log-alerts.yaml read the code from the text in the form
 
     SETTLEMENT_CARD_FEE_MODE_HOLD_FAILED (7308): Settlement {SettlementId}: ...

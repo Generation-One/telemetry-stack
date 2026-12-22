@@ -1,8 +1,9 @@
 # Generates grafana/provisioning/alerting/local-critical-log-alerts.yaml (T-1219, reworked in T-1220).
 # usage: python3 ops/gen-critical-alert-rules.py grafana/provisioning/alerting/local-critical-log-alerts.yaml
 #
-# WHERE THE CODE COMES FROM (T-1220). From G1.Platform.Core 3.0.0-dev.7 the log filter drops the EventId before Loki, so
-# EventId_Id / EventId_Name are gone for every service that pins it. A rule therefore cannot rely on them. Each rule reads
+# WHERE THE CODE COMES FROM (T-1220). A rule cannot rely on EventId_Id / EventId_Name arriving: some services send them, some do not.
+# Seen (22 Dec, T-1222): the dev1 Merchant Co-op on Platform.Core 3.0.0-dev.14 still sends them on its 7301 line, with no
+# NAME (code) in the text; no line from a service on Core dev.7 to dev.10 was seen with them (DSP lines, T-1220). Each rule reads
 # the alert code from the message TEXT, in the form "CLOSED_EVENT_NAME (7308)" (anywhere in the line), and falls back to
 # EventId_Id for a service still on an older Core. The block of a line is decided by its code (73.. to 77..); a line with no
 # code is put in the block of its logging CLASS (scope_name) and the alert says CODE MISSING. Anything else Critical is
@@ -96,9 +97,9 @@ out = ["""# Critical log alerts (T-1219, Dec 2026; reworked in T-1220 for Core 3
 # alert once at Critical with a fixed EventId (73xx settlement and payout, 74xx NOC, 75xx Merchant Co-op, 76xx Merchant Hub,
 # 77xx DSP). OTLP puts Critical into Loki as severity_text="Fatal".
 #
-# THE CODE IS READ FROM THE MESSAGE TEXT. From G1.Platform.Core 3.0.0-dev.7 the log filter drops the EventId before Loki
-# (EventId_Id and EventId_Name no longer arrive), so a service puts "CLOSED_EVENT_NAME (7308)" in the text of each Critical
-# line and the rules read it from there (EventId_Id is used only when a service is still on an older Core).
+# THE CODE IS READ FROM THE MESSAGE TEXT. A service may not send EventId_Id / EventId_Name (seen: DSP lines on Core dev.7 to
+# dev.10 do not; the dev1 Merchant Co-op on Core dev.14 does, on its 7301 line, with no code in the text), so a service puts
+# "CLOSED_EVENT_NAME (7308)" in the text of each Critical line and the rules read it from there (EventId_Id is the fallback).
 # - The block is decided by the code (73.. to 77..), whatever class logged the line.
 # - A line with no code in its text lands in the block of its logging CLASS (scope_name) and says CODE MISSING.
 # - The sixth rule takes any other Fatal line (no code, class unknown), so nothing Critical that reaches Loki goes unseen.
