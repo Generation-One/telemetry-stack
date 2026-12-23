@@ -298,11 +298,11 @@ Grafana has no daily mail quota, so the two routes set the bound: each sends **o
 |---|---|---|
 | One order that stays undecided | 7 | 2 |
 | Ten held at once | 8 | 3 |
-| Anything at all, including orders all day or Loki failing and coming back | 25 | 25 |
+| Any mix of orders all day, or Loki failing and coming back | 25 | 25 |
 
-- **So 50 a day is the ceiling for the two routes together.** Another live fleet with a route of its own adds 25.
+- **So 50 a day is the ceiling for the two routes together,** as long as Grafana is not restarted (below). The first two rows also assume Loki stays up. Another live fleet with a route of its own adds 25.
 - **No held order is left out to keep to it.** It joins the next list within an hour, and its alert stays on for 90 minutes after its last line. A send that the mail server refuses is tried again an hour later while the order is still held.
-- **Not covered:** Grafana crashing over and over (it saves what it has sent every 15 minutes, so each start can send the list again); a change to the alert settings can add one; a mail server that accepts a message and then drops it (the next repeat is the next chance); anything else that mails from this Grafana (a rule made by hand, a contact point's **Test** button). A hard limit would have to sit outside Grafana: a sending account or relay for these alerts alone, with its own quota.
+- **Not covered:** Grafana crashing over and over (it saves what it has sent every 15 minutes, so each start can send the list again); one clean restart or a change to the alert settings can add one; a mail server that accepts a message and then drops it (the next repeat is the next chance); anything else that mails from this Grafana (a rule made by hand, a contact point's **Test** button). A hard limit would have to sit outside Grafana, in whatever accepts the mail.
 
 ### Private files and settings (on the server, never in git)
 
