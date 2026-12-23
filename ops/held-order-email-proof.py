@@ -5,10 +5,12 @@ For each variant it starts a THROWAWAY Grafana (image, environment and start com
 mail catcher that requires STARTTLS and the exact login and key, and a receiver in place of our alert chat, all next to a
 throwaway Loki on a Docker network with NO ROUTE OUT. It pushes made-up log lines and prints who got what.
 
-  shipped, unconfigured, no-key, no-address, broken-query, lost-loki   must be GREEN
+  shipped, unconfigured, no-key, no-address, broken-query, lost-loki, way-back   must be GREEN
   off-*   one protection removed; must be RED, and red for the stated reason
 
 lost-loki: a held order is mailed, leaves the window, and only then Loki is stopped: the fleet must not hear of it again.
+way-back: Grafana is started with these files, then again on the SAME data as README "Way back" says (the alerting files
+from before this change, taken from git, plus ops/held-order-way-back.yaml): the rule and contact points must be gone.
 
 usage: held-order-email-proof.py [--only v1,v2] [--batch N] [--data-from DIR] [--keep]
   --data-from  start each Grafana from a copy of this Grafana data folder (a copy of the real database: run as root, on
@@ -28,6 +30,7 @@ LIVE_TO, TEST_TO = 'fleet-person@example.invalid', 'tester@example.invalid'
 RULES = 'grafana/provisioning/alerting/'
 HELD, POLICY, CRIT = RULES + 'local-held-order-alerts.yaml', RULES + 'local-live-alerts.yaml', RULES + 'local-critical-log-alerts.yaml'
 HELD_TITLE = 'Local held order waiting for a decision'
+WAYBACK = 'ops/held-order-way-back.yaml'
 
 # ---------------------------------------------------------------- the made-up lines
 T7709 = ('DSP_RECEIPT_ISSUANCE_FAILED (7709): Order {id}: DSP delivery receipt issuance failed or is held and needs manual review; '
@@ -87,6 +90,7 @@ def off_top_route(f):
     f[POLICY] = cut(f[POLICY], "    receiver: local-platform-lead\n    group_by: ['grafana_folder', 'alertname']",
                     "    receiver: grafana-default-email\n    group_by: ['grafana_folder', 'alertname']")
 def off_error_state(f): f[HELD] = cut(f[HELD], 'execErrState: Error', 'execErrState: Alerting')
+def off_way_back(f): f[WAYBACK] = cut(f[WAYBACK], 'deleteRules:', 'ignored:').split('ignored:')[0]
 def off_fault_guard(f):
     broken(f); f[POLICY] = cut_block(f[POLICY], '      # 1. The held-order rule itself failing', '      # 2. A held order on a test server')
 def off_key_guard(f):
@@ -102,6 +106,7 @@ VARIANTS = {
     'no-address':            (None,                  'no-address',  'nomail', None),
     'broken-query':          (broken,                'full',        'broken', None),
     'lost-loki':             (None,                  'full',        'lost',   None),
+    'way-back':              (None,                  'full',        'back',   None),
     'off-held-filter':       (off_held_filter,       'full',        'normal', 'split-missing: fleet email'),
     'off-route':             (off_route,             'full',        'normal', 'live-held: fleet email'),
     'off-fleet-filter':      (off_fleet_filter,      'full',        'normal', 'other-live-fleet: fleet email'),
@@ -111,6 +116,7 @@ VARIANTS = {
     'off-key-guard':         (off_key_guard,         'no-key',      'nomail', 'did not start'),
     'off-address-semicolon': (off_address_semicolon, 'no-address',  'nomail', 'did not start'),
     'off-error-state':       (off_error_state,       'full',        'lost',   'mailed again'),
+    'off-way-back-file':     (off_way_back,          'full',        'back',   'still there'),
 }
 
 # ---------------------------------------------------------------- docker
@@ -137,6 +143,8 @@ def clean(net):
     ids = subprocess.run(DOCKER + ['ps', '-aq', '--filter', 'label=' + TAG], capture_output=True, text=True).stdout.split()
     if ids: subprocess.run(DOCKER + ['rm', '-f', '-v'] + ids, capture_output=True)
     subprocess.run(DOCKER + ['network', 'rm', net], capture_output=True)
+    vols = subprocess.run(DOCKER + ['volume', 'ls', '-q', '--filter', 'label=' + TAG], capture_output=True, text=True).stdout.split()
+    if vols: subprocess.run(DOCKER + ['volume', 'rm', '-f'] + vols, capture_output=True)
 
 def write(path, text, mode=0o644):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -156,10 +164,25 @@ def compose_grafana(work, settings, compose_text):
     s = json.loads(out)['services']['grafana']
     return s['image'], dict(s['environment']), [a.replace('$$', '$') for a in s.get('entrypoint') or []]
 
-def start_variant(v, base, net, data_from):
+def start_grafana(v, work, net, settings, compose_text, data):
+    image, env, entry = compose_grafana(work, settings, compose_text)
+    # The only changes to what compose gives: the mail catcher instead of Brevo (its certificate is self-made), and no
+    # calls home. Login, key, STARTTLS policy, sender and addresses are the shipped ones.
+    env.update({'GF_SMTP_HOST': 'mail-%s:1025' % v, 'GF_SMTP_SKIP_VERIFY': 'true', 'GF_PLUGINS_PREINSTALL_DISABLED': 'true',
+                'GF_ANALYTICS_CHECK_FOR_UPDATES': 'false', 'GF_ANALYTICS_REPORTING_ENABLED': 'false'})
+    args = ['run', '-d', '--name', '%s-%s-grafana' % (TAG, v), '--network', net, '--label', TAG, '--memory', '768m',
+            '-v', work + '/provisioning:/etc/grafana/provisioning:ro']
+    for k, val in env.items():
+        args += ['-e', '%s=%s' % (k, val)]
+    if data:
+        args += ['-v', data + ':/var/lib/grafana']
+    args += ['--entrypoint', entry[0], image] + entry[1:] if entry else [image]
+    d(*args)
+
+def start_variant(v, base, net, data_from, volume=None):
     change, settings, mode, _ = VARIANTS[v]
     work = os.path.join(base, v)
-    files = {p: open(os.path.join(REPO, p)).read() for p in (HELD, POLICY, CRIT, 'docker-compose.yml')}
+    files = {p: open(os.path.join(REPO, p)).read() for p in (HELD, POLICY, CRIT, 'docker-compose.yml', WAYBACK)}
     if change: change(files)
     prov = work + '/provisioning'
     shutil.copytree(os.path.join(REPO, 'grafana/provisioning'), prov, ignore=shutil.ignore_patterns('secrets'))
@@ -178,30 +201,19 @@ def start_variant(v, base, net, data_from):
     certs = work + '/certs'; os.makedirs(certs)
     run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=mail-' + v,
          '-keyout', certs + '/key.pem', '-out', certs + '/cert.pem'])
-    os.chmod(certs, 0o755); os.chmod(certs + '/key.pem', 0o644)
+    os.chmod(certs, 0o755); os.chmod(certs + '/key.pem', 0o644); os.chmod(certs + '/cert.pem', 0o644)
     common = ['--network', net, '--label', TAG]
     d('run', '-d', '--name', '%s-%s-chat' % (TAG, v), *common, '--network-alias', 'chat-' + v, '--memory', '64m',
       '--entrypoint', '/bin/httpd', '-v', www + ':/www', HTTPD_IMAGE, '-f', '-p', '8080', '-h', '/www')
     d('run', '-d', '--name', '%s-%s-mail' % (TAG, v), *common, '--network-alias', 'mail-' + v, '--memory', '256m', '-v', certs + ':/certs:ro',
       '-e', 'MP_SMTP_TLS_CERT=/certs/cert.pem', '-e', 'MP_SMTP_TLS_KEY=/certs/key.pem', '-e', 'MP_SMTP_REQUIRE_STARTTLS=true',
       '-e', 'MP_SMTP_AUTH=%s:%s' % (LOGIN, KEY), MAIL_IMAGE)
-    image, env, entry = compose_grafana(work, settings, files['docker-compose.yml'])
-    # The only changes to what compose gives: the mail catcher instead of Brevo (its certificate is self-made), and no
-    # calls home. Login, key, STARTTLS policy, sender and addresses are the shipped ones.
-    env.update({'GF_SMTP_HOST': 'mail-%s:1025' % v, 'GF_SMTP_SKIP_VERIFY': 'true', 'GF_PLUGINS_PREINSTALL_DISABLED': 'true',
-                'GF_ANALYTICS_CHECK_FOR_UPDATES': 'false', 'GF_ANALYTICS_REPORTING_ENABLED': 'false'})
-    args = ['run', '-d', '--name', '%s-%s-grafana' % (TAG, v), *common, '--memory', '768m', '-v', prov + ':/etc/grafana/provisioning:ro']
-    for k, val in env.items():
-        args += ['-e', '%s=%s' % (k, val)]
     if data_from:
         shutil.copytree(data_from, work + '/data', symlinks=True)
         run(['chown', '-R', '472:0', work + '/data'])
-        args += ['-v', work + '/data:/var/lib/grafana']
-    if entry:
-        args += ['--entrypoint', entry[0], image] + entry[1:]
-    else:
-        args += [image]
-    d(*args)
+        volume = work + '/data'
+    start_grafana(v, work, net, settings, files['docker-compose.yml'], volume)
+    return work, files
 
 API = {'X-Forwarded-Email': 'proof@example.invalid'}
 
@@ -263,6 +275,41 @@ def mails(v, net):
         out.append({'to': [a['Address'] for a in (full.get('To') or []) + (full.get('Bcc') or [])], 'subject': full.get('Subject', ''),
                     'text': text, 'html': body})
     return out
+
+def go_back(v, base, net):
+    """README "Way back" on the same data. Returns (failures, [])."""
+    name, volume = '%s-%s-grafana' % (TAG, v), '%s-data-%s' % (TAG, v)
+    d('volume', 'create', '--label', TAG, volume)
+    work, files = start_variant(v, base, net, None, volume)
+
+    def there():
+        g = 'http://%s:3000' % ip(name, net)
+        groups = json.loads(http(g + '/api/prometheus/grafana/api/v1/rules', headers=API)[1])['data']['groups']
+        rules = [r['name'] for grp in groups for r in grp['rules']]
+        points = [c['name'] for c in json.loads(http(g + '/api/v1/provisioning/contact-points', headers=API)[1])]
+        return rules, sorted(set(p for p in points if p.startswith('fleet-held-orders')))
+
+    if not wait_up(v, net): return ['grafana did not start with the new files'], []
+    time.sleep(20)
+    rules, points = there()
+    if HELD_TITLE not in rules or len(points) != 2: return ['nothing to take back: the new files were not loaded'], []
+    d('rm', '-f', name)
+    added = run(['git', '-C', REPO, 'log', '--diff-filter=A', '--format=%H', '--', HELD]).split()[-1]
+    alerting = work + '/provisioning/alerting'
+    shutil.rmtree(alerting); os.makedirs(alerting); os.chmod(alerting, 0o755)
+    for path in run(['git', '-C', REPO, 'ls-tree', '--name-only', added + '^', RULES]).split():
+        write(os.path.join(alerting, os.path.basename(path)), run(['git', '-C', REPO, 'show', added + '^:' + path]) + '\n')
+    write(os.path.join(alerting, os.path.basename(WAYBACK)), files[WAYBACK])
+    start_grafana(v, work, net, 'none', files['docker-compose.yml'], volume)   # mail off, the pinned image stays
+    if not wait_up(v, net): return ['grafana did not start on the way back'], []
+    time.sleep(20)
+    if not running(name): return ['grafana did not start on the way back (it stopped again)'], []
+    rules, points = there()
+    bad = []
+    if HELD_TITLE in rules: bad.append('the held rule is still there')
+    if points: bad.append('fleet contact points still there: %s' % points)
+    if len([r for r in rules if r.startswith('Local Critical')]) != 6: bad.append('our alerts: not 6 Critical rules after the way back')
+    return bad, []
 
 def judge(v, base, net, up):
     """Returns (list of failures, lines 'who got what')."""
@@ -335,7 +382,12 @@ def main():
     net, results = TAG + '-net', {}
     print('repo', REPO, '| work', base)
     try:
-        normal = [v for v in names if VARIANTS[v][2] != 'lost']
+        back = [v for v in names if VARIANTS[v][2] == 'back']
+        for v in back:
+            clean(net)
+            d('network', 'create', '--internal', net)
+            results[v] = go_back(v, os.path.join(base, v + '-back'), net)
+        normal = [v for v in names if VARIANTS[v][2] not in ('lost', 'back')]
         lost = [v for v in names if VARIANTS[v][2] == 'lost']
         batches = [normal[i:i + a.batch] for i in range(0, len(normal), a.batch)] + ([lost] if lost else [])
         for n, batch in enumerate(batches):
@@ -364,10 +416,10 @@ def main():
             if VARIANTS[batch[0]][2] == 'lost':
                 # 150 s short of the 90 minute window: mailed at once, gone from the window two evaluations later.
                 push(loki, ['live-held'], ages={'live-held': 90 * 60 - 150})
-                print('batch', batch, ': one held line pushed, waiting 420 s, then stopping Loki for 180 s')
+                print('batch', batch, ': one held line pushed, waiting 420 s, then stopping Loki for 360 s')
                 time.sleep(420)
                 d('stop', TAG + '-loki')
-                time.sleep(180)
+                time.sleep(360)   # more than one group interval, so a repeat cannot still be waiting to go out
             else:
                 push(loki, list(CASES))
                 print('batch', batch, ': lines pushed, waiting 200 s')
