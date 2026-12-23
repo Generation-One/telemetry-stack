@@ -67,7 +67,7 @@ groups:
           severity: critical
           alert: held-order
         annotations:
-          summary: '{{ if $labels.order_id }}An order''s money is waiting for a decision: order {{ $labels.order_id }}{{ else }}The held-order alert itself is failing: its query to Loki did not run{{ end }}'
+          summary: '{{ if index $labels "order_id" }}An order''s money is waiting for a decision: order {{ index $labels "order_id" }}{{ else }}The held-order alert itself is failing: its query to Loki did not run{{ end }}'
           # The fleet's own screen, per tenant. The last address is used for a tenant not named here (live: none).
           order_link: '{{ if index $labels "order_id" }}{{ $t := index $labels "service_tenant_name" }}https://{{ if eq $t "localcoop" }}fleet.the-local.one/ops{{ else if eq $t "dev1a" }}dev1a.generation.one/dsp/ops{{ else if eq $t "dev1b" }}dev1b.generation.one/dsp/ops{{ else if eq $t "demo" }}demo-dsp.the-local.one/ops{{ else }}red-fleet.the-local.one/ops{{ end }}/#/orders/{{ index $labels "order_id" }}{{ end }}'
           description: 'A held order (7709, attempts 0, DELIVERY_NOT_READY) is emailed to the fleet''s named person; our alert chat gets the same line through the 77xx Critical rule.'

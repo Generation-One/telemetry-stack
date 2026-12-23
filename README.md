@@ -318,7 +318,7 @@ Mail goes through `smtp-relay.brevo.com:587` with STARTTLS required, from `no-re
 
 ### Proof and limits
 
-- `python3 ops/held-order-email-proof.py` (needs Docker, `docker compose`, `openssl` and PyYAML; not on the alert server unless you give `--data-from` a copy of its database) starts throwaway Grafana 12.3.0, Loki, a mail catcher and a chat receiver on a network with no route out, pushes made-up lines, and prints who got what. Each switch-off (one protection removed) must turn it red.
+- `python3 ops/held-order-email-proof.py` (needs Docker with the compose plugin, and `openssl`; about 15 minutes) starts throwaway Grafana 12.3.0, Loki, a mail catcher and a chat receiver on a network with no route out, pushes made-up lines, and prints who got what. Each switch-off (one protection removed) must turn it red for its own reason. The empty database is not the real one: before the roll-out, Ops can start it on the alert server from a copy of the real database (`sudo python3 ops/held-order-email-proof.py --only shipped,unconfigured --data-from /var/lib/docker/volumes/telemetry-stack_grafana_storage/_data`), which changes nothing there and mails nobody.
 - **Best effort, like every log alert here:** a line that never reaches Loki, Grafana being down, Brevo refusing or a wrong address means no email. A failed send shows only in Grafana's log. Brevo may cancel a key nobody uses, so send a test mail now and then.
 
 ## Watching the watcher
