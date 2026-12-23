@@ -60,8 +60,10 @@ groups:
         for: 0s
         # No held order is the normal state. A query that fails is a fault of the alert itself: it goes to our own
         # alert chat, never to the fleet (the route in local-live-alerts.yaml looks for the order_id label).
+        # "Error", NOT "Alerting": once no order is held, Grafana keeps the cleared orders in memory, and with "Alerting"
+        # a failed query raises them again, so the fleet would be mailed about orders decided long ago.
         noDataState: OK
-        execErrState: Alerting
+        execErrState: Error
         labels:
           team: fleet
           severity: critical

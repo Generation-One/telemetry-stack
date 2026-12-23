@@ -5,8 +5,10 @@ For each variant it starts a THROWAWAY Grafana (image, environment and start com
 mail catcher that requires STARTTLS and the exact login and key, and a receiver in place of our alert chat, all next to a
 throwaway Loki on a Docker network with NO ROUTE OUT. It pushes made-up log lines and prints who got what.
 
-  shipped, unconfigured, no-key, no-address, broken-query   must be GREEN
+  shipped, unconfigured, no-key, no-address, broken-query, lost-loki   must be GREEN
   off-*   one protection removed; must be RED, and red for the stated reason
+
+lost-loki: a held order is mailed, leaves the window, and only then Loki is stopped: the fleet must not hear of it again.
 
 usage: held-order-email-proof.py [--only v1,v2] [--batch N] [--data-from DIR] [--keep]
   --data-from  start each Grafana from a copy of this Grafana data folder (a copy of the real database: run as root, on
@@ -84,6 +86,7 @@ def off_window(f):
 def off_top_route(f):
     f[POLICY] = cut(f[POLICY], "    receiver: local-platform-lead\n    group_by: ['grafana_folder', 'alertname']",
                     "    receiver: grafana-default-email\n    group_by: ['grafana_folder', 'alertname']")
+def off_error_state(f): f[HELD] = cut(f[HELD], 'execErrState: Error', 'execErrState: Alerting')
 def off_fault_guard(f):
     broken(f); f[POLICY] = cut_block(f[POLICY], '      # 1. The held-order rule itself failing', '      # 2. A held order on a test server')
 def off_key_guard(f):
@@ -98,6 +101,7 @@ VARIANTS = {
     'no-key':                (None,                  'no-key',      'nomail', None),
     'no-address':            (None,                  'no-address',  'nomail', None),
     'broken-query':          (broken,                'full',        'broken', None),
+    'lost-loki':             (None,                  'full',        'lost',   None),
     'off-held-filter':       (off_held_filter,       'full',        'normal', 'split-missing: fleet email'),
     'off-route':             (off_route,             'full',        'normal', 'live-held: fleet email'),
     'off-fleet-filter':      (off_fleet_filter,      'full',        'normal', 'other-live-fleet: fleet email'),
@@ -106,6 +110,7 @@ VARIANTS = {
     'off-fault-guard':       (off_fault_guard,       'full',        'broken', 'unexpected email'),
     'off-key-guard':         (off_key_guard,         'no-key',      'nomail', 'did not start'),
     'off-address-semicolon': (off_address_semicolon, 'no-address',  'nomail', 'did not start'),
+    'off-error-state':       (off_error_state,       'full',        'lost',   'mailed again'),
 }
 
 # ---------------------------------------------------------------- docker
@@ -214,7 +219,7 @@ def wait_up(v, net, seconds=240):
         time.sleep(3)
     return False
 
-def push(loki, names):
+def push(loki, names, ages=None):
     """Oldest first, so Loki accepts the older lines; ONE request, so no rule run sees half of them (a late one would
     wait for the policy's 5 minute group interval)."""
     now = time.time_ns()
@@ -222,9 +227,10 @@ def push(loki, names):
     attr = lambda k, val: {'key': k, 'value': {'stringValue': val}}
     for name in sorted(names, key=lambda n: -CASES[n][2]):
         env, tenant, age, (code, text), _, _ = CASES[name]
+        seconds = ages[name] if ages else age * 60
         svc = 'merchant-coop' if code == '7306' else 'dsp'
         for copy in range(2 if name in TWICE else 1):
-            ts = str(now - age * 60 * 10**9 - (2 - copy) * 10**9)
+            ts = str(now - seconds * 10**9 - (2 - copy) * 10**9)
             res = [attr('service.name', svc), attr('deployment.environment.name', env), attr('service.namespace', 'external')]
             if tenant: res.append(attr('service.tenant.name', tenant))
             line = text(IDS[name])
@@ -270,8 +276,9 @@ def judge(v, base, net, up):
     rules = {r['name']: r.get('health') for grp in json.loads(http(g + '/api/prometheus/grafana/api/v1/rules', headers=API)[1])['data']['groups'] for r in grp['rules']}
     crit = [n for n in rules if n.startswith('Local Critical')]
     if len(crit) != 6: bad.append('our alerts: %d of 6 Critical rules loaded' % len(crit))
-    bad += ['our alerts: rule "%s" is in error' % n for n in crit if rules[n] == 'error']
+    if mode != 'lost': bad += ['our alerts: rule "%s" is in error' % n for n in crit if rules[n] == 'error']
     if HELD_TITLE not in rules: bad.append('held rule not loaded')
+    elif mode == 'lost': pass   # Loki is stopped by now
     elif mode == 'broken' and rules[HELD_TITLE] != 'error': bad.append('the broken held rule does not show an error')
     elif mode != 'broken' and rules[HELD_TITLE] == 'error': bad.append('held rule is in error')
     top = json.loads(http(g + '/api/v1/provisioning/policies', headers=API)[1]).get('receiver')
@@ -282,7 +289,14 @@ def judge(v, base, net, up):
     chat, got = chat_alerts(base, v), mails(v, net)
     fleet_in_chat = [a for a in chat if a['labels'].get('team') == 'fleet']
     if mode == 'broken' and not fleet_in_chat: bad.append('our chat did not hear that the held rule fails')
-    if mode != 'broken' and fleet_in_chat: bad.append('a fleet alert reached our chat')
+    if mode not in ('broken', 'lost') and fleet_in_chat: bad.append('a fleet alert reached our chat')
+    if mode == 'lost':
+        n = sum(1 for m in got if IDS['live-held'] in m['text'] + m['html'])
+        if n == 0: bad.append('the held order was never mailed, so nothing is proved')
+        if n > 1: bad.append('a cleared order was mailed again when the query failed (%d emails)' % n)
+        if len(got) != n: bad.append('unexpected email: %d other' % (len(got) - n))
+        if not fleet_in_chat: bad.append('our chat did not hear that the held rule fails')
+        return bad, table
     seen = 0
     for case, (env, tenant, age, _line, want, want_chat) in CASES.items():
         i = IDS[case]
@@ -321,8 +335,10 @@ def main():
     net, results = TAG + '-net', {}
     print('repo', REPO, '| work', base)
     try:
-        for n in range(0, len(names), a.batch):
-            batch = names[n:n + a.batch]
+        normal = [v for v in names if VARIANTS[v][2] != 'lost']
+        lost = [v for v in names if VARIANTS[v][2] == 'lost']
+        batches = [normal[i:i + a.batch] for i in range(0, len(normal), a.batch)] + ([lost] if lost else [])
+        for n, batch in enumerate(batches):
             clean(net)
             d('network', 'create', '--internal', net)
             write(os.path.join(base, 'loki-config.yaml'), open(os.path.join(REPO, 'loki-config.yaml')).read())
@@ -345,9 +361,17 @@ def main():
                 if up[v]:   # no run() here: a container that has just stopped is judged below, it must not end the run
                     said = subprocess.run(DOCKER + ['exec', '%s-%s-grafana' % (TAG, v), 'grafana', 'server', '-v'], capture_output=True, text=True)
                     print(v, 'grafana', said.stdout.strip() or said.stderr.strip()[-200:])
-            push(loki, list(CASES))
-            print('batch', batch, ': lines pushed, waiting 200 s')
-            time.sleep(200)
+            if VARIANTS[batch[0]][2] == 'lost':
+                # 150 s short of the 90 minute window: mailed at once, gone from the window two evaluations later.
+                push(loki, ['live-held'], ages={'live-held': 90 * 60 - 150})
+                print('batch', batch, ': one held line pushed, waiting 420 s, then stopping Loki for 180 s')
+                time.sleep(420)
+                d('stop', TAG + '-loki')
+                time.sleep(180)
+            else:
+                push(loki, list(CASES))
+                print('batch', batch, ': lines pushed, waiting 200 s')
+                time.sleep(200)
             for v in batch:
                 results[v] = judge(v, os.path.join(base, str(n)), net, up[v] and running('%s-%s-grafana' % (TAG, v)))
     finally:
