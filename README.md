@@ -282,35 +282,49 @@ Read from the services' `main` on 19 Dec 2026, plus the rows added by T-1220 on 
 
 ## Held orders: the email to the fleet (Local)
 
-Added 23 Dec 2026 (T-1223). A held order is a delivery order that has ended while it is not clear whether the food arrived: its money waits until a person at the delivery fleet decides. G1.Dsp logs it when the order ends and then hourly. Our alert chat hears of it through the 77xx Critical rule, as before; this adds one email per order to the fleet's named person.
+Added 23 Dec 2026 (T-1223). A held order is a delivery order that has ended while it is not clear whether the food arrived: its money waits until a person at the delivery fleet decides. G1.Dsp logs it when the order ends and then hourly. Our alert chat hears of it through the 77xx Critical rule, as before; this adds an email to the fleet's named person that lists the orders waiting.
 
 - **Rule:** `local-held-order`, in `grafana/provisioning/alerting/local-held-order-alerts.yaml` (written by hand, not generated). It reads the whole line: `DSP_RECEIPT_ISSUANCE_FAILED (7709)` with `(attempts 0, code DELIVERY_NOT_READY, `. The other 7709 cases (split missing, a receipt that keeps failing) never email the fleet. It does not use the failing field: Platform.Core prints that as `[redacted]` (in Production, and on dev1 on 23 Dec).
 - **Which fleet:** live lines only from the tenant `localcoop`; every `dev` line goes to the test address. **Another live fleet gets no email until it is added** (the tenant filter in the query, its screen address in `order_link`, and an address, contact point and route of its own). Our chat still hears of it.
-- **Who gets what:** live: `HELD_ORDER_EMAIL_LIVE`, again every 4 hours while held. Test: `HELD_ORDER_EMAIL_TEST`, subject starts "TEST", once a day. No "resolved" email. The alert stays open 90 minutes after the last line, so one more email can arrive just after a decision. If the rule cannot run its query, that goes to our chat (as `DatasourceError`), never to the fleet. That is why the rule says `execErrState: Error`: with `Alerting`, Grafana raises cleared orders again when Loki fails.
+- **Who gets what:** live: `HELD_ORDER_EMAIL_LIVE`, the list of all waiting orders, again every 4 to 5 hours while any is held. Test: `HELD_ORDER_EMAIL_TEST`, subject starts "TEST", again once a day. No "resolved" email. The alert stays open 90 minutes after the last line, so a decided order can still be listed for a while. If the rule cannot run its query, that goes to our chat (as `DatasourceError`), never to the fleet. That is why the rule says `execErrState: Error`: with `Alerting`, Grafana raises cleared orders again when Loki fails.
 - **No customer details:** the email holds the order number, the link and what to do.
 - **Top route:** `local-platform-lead`, so a rule that matches no other route is not mailed by accident.
+
+### How many emails
+
+Grafana has no daily mail quota, so the two routes set the bound: each sends **one list of all its held orders, never more than one an hour**. Counted with one address in each of the two settings (each further address multiplies its route). Read from Grafana 12.3.0's source; the proof below has checks for the one list and the hourly step.
+
+| In any 24 hours, at most | Live | Test |
+|---|---|---|
+| One order that stays undecided | 7 | 2 |
+| Ten held at once | 8 | 3 |
+| Anything at all, including orders all day or Loki failing and coming back | 25 | 25 |
+
+- **So 50 a day is the ceiling for the two routes together.** Another live fleet with a route of its own adds 25.
+- **No held order is left out to keep to it.** It joins the next list within an hour, and its alert stays on for 90 minutes after its last line. A send that the mail server refuses is tried again an hour later while the order is still held.
+- **Not covered:** Grafana crashing over and over (it saves what it has sent every 15 minutes, so each start can send the list again); a change to the alert settings can add one; a mail server that accepts a message and then drops it (the next repeat is the next chance); anything else that mails from this Grafana (a rule made by hand, a contact point's **Test** button). A hard limit would have to sit outside Grafana: a sending account or relay for these alerts alone, with its own quota.
 
 ### Private files and settings (on the server, never in git)
 
 | What | Where | Owner and mode |
 |---|---|---|
-| Brevo **SMTP** key (not an API key) | `grafana/provisioning/secrets/smtp-key`, the key alone | `root:root`, `0640` (Grafana runs as user 472 in group 0) |
-| `GRAFANA_SMTP_ENABLED=true`, `GRAFANA_SMTP_USER=` (Brevo's SMTP login), `HELD_ORDER_EMAIL_LIVE=`, `HELD_ORDER_EMAIL_TEST=` | the server's `.env` | readable only by whoever runs `docker compose` (`0600`) |
+| The mail account's **SMTP** key (not an API key) | `grafana/provisioning/secrets/smtp-key`, the key alone | `root:root`, `0640` (Grafana runs as user 472 in group 0) |
+| `GRAFANA_SMTP_ENABLED=true`, `GRAFANA_SMTP_HOST=` (host:port), `GRAFANA_SMTP_USER=` (the SMTP login), `HELD_ORDER_EMAIL_LIVE=`, `HELD_ORDER_EMAIL_TEST=` | the server's `.env` | readable only by whoever runs `docker compose` (`0600`) |
 
-Mail goes through `smtp-relay.brevo.com:587` with STARTTLS required, from `no-reply@generation.one`.
+Mail goes to the server in `GRAFANA_SMTP_HOST` with STARTTLS required, from `no-reply@generation.one`.
 
-**A missing file or setting does not stop Grafana.** The container's start checks the key file: absent, empty or unreadable means mail is switched off, the log says `held-order mail is OFF`, and every other alert works as before. A missing address means nobody gets that email, and Grafana starts all the same.
+**A missing file or setting does not stop Grafana.** The container's start checks the key file: absent, empty or unreadable means mail is switched off, the log says `held-order mail is OFF`, and every other alert works as before. A missing address means nobody gets that email, and a missing mail server name means every send fails (the log says so); Grafana starts all the same.
 
 ### Roll-out, in this order
 
 1. **Before mail goes on,** look in Grafana for anything made by hand: Alerting > Alert rules (every rule of this repo is marked provisioned; any other was made by hand, and may name its own contact point), and Alerting > Contact points > `grafana-default-email` (the address it holds). With mail on, both can send.
-2. In Brevo: make the SMTP key, and allow this server if Brevo's allowed list is on for SMTP keys.
+2. In the mail account: make the SMTP key, and allow this server if the account limits which servers may send.
 3. Note what runs today (`sudo docker exec grafana grafana server -v`: 12.3.0, the pinned version) and keep a copy of `docker-compose.yml`, `grafana/provisioning/alerting/` and `.env`.
 4. Put the key file in place, then the `.env` lines, then the new `docker-compose.yml` and alerting files.
 5. Recreate **only** Grafana: `sudo docker compose up -d --no-deps grafana`. A `docker restart` is not enough (new environment settings need a new container). Its data is in a volume and stays. Compose fetches `grafana/grafana-oss:12.3.0` if the box does not hold it under that name.
 6. Check: `sudo docker logs grafana 2>&1 | grep -i -E "held-order|provision|smtp|level=error"` shows no provisioning error and no `held-order mail is OFF`; in Grafana the rule "Local held order waiting for a decision" is there and healthy, the two `fleet-held-orders-*` contact points exist, the default policy goes to `local-platform-lead`, and the other rules are as before.
 7. After the move, before relying on it: in Explore, `{service_name="dsp"} | service_tenant_name="localcoop"` shows the live fleet's lines (no line with that tenant means no email), and `https://fleet.the-local.one/ops/` opens the fleet's screen (the link in the email).
-8. Test the mail: Alerting > Contact points > new contact point, type Email, your own address, **Test**, then leave without saving. Then make one held order on a test server: the test address gets the email within about 3 minutes, and its link opens that order.
+8. Test the mail: Alerting > Contact points > new contact point, type Email, your own address, **Test**, then leave without saving. Then make one held order on a test server: the test address gets the email within about 3 minutes (within the hour if another test order is already waiting), and its link opens that order.
 
 ### Way back
 
@@ -319,8 +333,8 @@ Mail goes through `smtp-relay.brevo.com:587` with STARTTLS required, from `no-re
 
 ### Proof and limits
 
-- `python3 ops/held-order-email-proof.py` (needs Docker with the compose plugin, `openssl` and this repo's git history; about 30 minutes) starts throwaway Grafana 12.3.0, Loki, a mail catcher and a chat receiver on a network with no route out, pushes made-up lines, and prints who got what. Each switch-off (one protection removed) must turn it red for its own reason. The empty database is not the real one: before the roll-out, Ops can start it on the alert server from a copy of the real database (`sudo python3 ops/held-order-email-proof.py --only shipped,unconfigured --data-from /var/lib/docker/volumes/telemetry-stack_grafana_storage/_data`), which changes nothing there and mails nobody.
-- **Best effort, like every log alert here:** a line that never reaches Loki, Grafana being down, Brevo refusing or a wrong address means no email. A failed send shows only in Grafana's log. Brevo may cancel a key nobody uses, so send a test mail now and then.
+- `python3 ops/held-order-email-proof.py` (needs Docker with the compose plugin, `openssl` and this repo's git history; about 1 hour 45 minutes, most of it waiting for one hourly email) starts throwaway Grafana 12.3.0, Loki, a mail catcher and a chat receiver on a network with no route out, pushes made-up lines, and prints who got what. Each switch-off (one protection removed) must turn it red for its own reason. The empty database is not the real one: before the roll-out, Ops can start it on the alert server from a copy of the real database (`sudo python3 ops/held-order-email-proof.py --only shipped,unconfigured --data-from /var/lib/docker/volumes/telemetry-stack_grafana_storage/_data`), which changes nothing there and mails nobody.
+- **Best effort, like every log alert here:** a line that never reaches Loki, Grafana being down, the mail server refusing for good or a wrong address means no email. A failed send shows only in Grafana's log. A key nobody uses may be cancelled, so send a test mail now and then.
 
 ## Watching the watcher
 

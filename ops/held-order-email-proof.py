@@ -27,6 +27,7 @@ HTTPD_IMAGE = os.environ.get('HTTPD_IMAGE', 'prom/prometheus')
 # Plainly fake values.
 LOGIN, KEY = 'proof-login@example.invalid', 'PLAINLY-FAKE-SMTP-KEY'
 LIVE_TO, TEST_TO = 'fleet-person@example.invalid', 'tester@example.invalid'
+HOST = 'mail.example.invalid:587'
 RULES = 'grafana/provisioning/alerting/'
 HELD, POLICY, CRIT = RULES + 'local-held-order-alerts.yaml', RULES + 'local-live-alerts.yaml', RULES + 'local-critical-log-alerts.yaml'
 HELD_TITLE = 'Local held order waiting for a decision'
@@ -66,6 +67,11 @@ CASES = {
 }
 IDS = {name: '00000000-0000-4000-8000-%012d' % (122300 + n) for n, name in enumerate(CASES)}
 TWICE = {'live-held'}   # pushed twice: still one email
+# Ten orders held at once, then an eleventh: the bound on the number of emails (variants "digest", "off-digest", "off-slot").
+MANY = {'many-%02d' % n: ('prod', 'localcoop', 0, held(), 'live', True) for n in range(1, 12)}
+MANY_IDS = {name: '00000000-0000-4000-8000-%012d' % (122400 + n) for n, name in enumerate(MANY)}
+LIVE_ROUTE = "      - receiver: fleet-held-orders-live\n        object_matchers:\n          - ['team', '=', 'fleet']\n        group_by: ['alertname']\n"
+LIVE_SLOT = '        group_interval: 1h\n        repeat_interval: 4h\n'
 
 # ---------------------------------------------------------------- the variants
 def cut(text, old, new=''):
@@ -93,6 +99,8 @@ def off_error_state(f): f[HELD] = cut(f[HELD], 'execErrState: Error', 'execErrSt
 def off_way_back(f): f[WAYBACK] = cut(f[WAYBACK], 'deleteRules:', 'ignored:').split('ignored:')[0]
 def off_fault_guard(f):
     broken(f); f[POLICY] = cut_block(f[POLICY], '      # 1. The held-order rule itself failing', '      # 2. A held order on a test server')
+def off_digest(f): f[POLICY] = cut(f[POLICY], LIVE_ROUTE, LIVE_ROUTE.replace("['alertname']", "['alertname', 'order_id']"))
+def off_slot(f): f[POLICY] = cut(f[POLICY], LIVE_SLOT, LIVE_SLOT.replace('1h', '5m'))
 def off_key_guard(f):
     f['docker-compose.yml'] = cut(f['docker-compose.yml'], 'if [ -f "$$key" ] && [ -r "$$key" ] && [ -s "$$key" ]; then', 'if true; then')
 def off_address_semicolon(f):
@@ -107,6 +115,9 @@ VARIANTS = {
     'broken-query':          (broken,                'full',        'broken', None),
     'lost-loki':             (None,                  'full',        'lost',   None),
     'way-back':              (None,                  'full',        'back',   None),
+    'digest':                (None,                  'full',        'many',   None),
+    'off-digest':            (off_digest,            'full',        'many',   'ten orders made'),
+    'off-slot':              (off_slot,              'full',        'many',   'before the next hourly email'),
     'off-held-filter':       (off_held_filter,       'full',        'normal', 'split-missing: fleet email'),
     'off-route':             (off_route,             'full',        'normal', 'live-held: fleet email'),
     'off-fleet-filter':      (off_fleet_filter,      'full',        'normal', 'other-live-fleet: fleet email'),
@@ -153,10 +164,10 @@ def write(path, text, mode=0o644):
     os.chmod(path, mode)
 
 def compose_grafana(work, settings, compose_text):
-    env = {'full': {'GRAFANA_SMTP_ENABLED': 'true', 'GRAFANA_SMTP_USER': LOGIN, 'HELD_ORDER_EMAIL_LIVE': LIVE_TO, 'HELD_ORDER_EMAIL_TEST': TEST_TO},
+    env = {'full': {'GRAFANA_SMTP_ENABLED': 'true', 'GRAFANA_SMTP_HOST': HOST, 'GRAFANA_SMTP_USER': LOGIN, 'HELD_ORDER_EMAIL_LIVE': LIVE_TO, 'HELD_ORDER_EMAIL_TEST': TEST_TO},
            'none': {}}
     env['no-key'] = env['full']
-    env['no-address'] = {'GRAFANA_SMTP_ENABLED': 'true', 'GRAFANA_SMTP_USER': LOGIN}
+    env['no-address'] = {'GRAFANA_SMTP_ENABLED': 'true', 'GRAFANA_SMTP_HOST': HOST, 'GRAFANA_SMTP_USER': LOGIN}
     write(work + '/proof.env', ''.join('%s=%s\n' % kv for kv in env[settings].items()))
     write(work + '/docker-compose.yml', compose_text)
     # --env-file and a bare process environment: the server's own .env is never read.
@@ -167,7 +178,9 @@ def compose_grafana(work, settings, compose_text):
 
 def start_grafana(v, work, net, settings, compose_text, data):
     image, env, entry = compose_grafana(work, settings, compose_text)
-    # The only changes to what compose gives: the mail catcher instead of Brevo (its certificate is self-made), and no
+    if settings != 'none' and env.get('GF_SMTP_HOST') != HOST:
+        raise SystemExit('NOT RUN: compose does not hand GRAFANA_SMTP_HOST to Grafana')
+    # The only changes to what compose gives: the mail catcher instead of the real mail server (its certificate is self-made), and no
     # calls home. Login, key, STARTTLS policy, sender and addresses are the shipped ones.
     env.update({'GF_SMTP_HOST': 'mail-%s:1025' % v, 'GF_SMTP_SKIP_VERIFY': 'true', 'GF_PLUGINS_PREINSTALL_DISABLED': 'true',
                 'GF_ANALYTICS_CHECK_FOR_UPDATES': 'false', 'GF_ANALYTICS_REPORTING_ENABLED': 'false'})
@@ -185,6 +198,9 @@ def start_variant(v, base, net, data_from, volume=None):
     work = os.path.join(base, v)
     files = {p: open(os.path.join(REPO, p)).read() for p in (HELD, POLICY, CRIT, 'docker-compose.yml', WAYBACK)}
     if change: change(files)
+    # "lost" proves what a failed query does after a cleared order has left its group, which takes one group interval:
+    # 5 minutes here instead of the shipped hour. The hour itself is proved by "digest".
+    if mode == 'lost': files[POLICY] = cut(files[POLICY], LIVE_SLOT, LIVE_SLOT.replace('1h', '5m'))
     prov = work + '/provisioning'
     shutil.copytree(os.path.join(REPO, 'grafana/provisioning'), prov, ignore=shutil.ignore_patterns('secrets'))
     for p in (HELD, POLICY, CRIT):
@@ -233,23 +249,23 @@ def wait_up(v, net, seconds=240):
         time.sleep(3)
     return False
 
-def push(loki, names, ages=None):
+def push(loki, names, ages=None, cases=CASES, ids=IDS):
     """Oldest first, so Loki accepts the older lines; ONE request, so no rule run sees half of them (a late one would
     wait for the policy's 5 minute group interval)."""
     now = time.time_ns()
     resources = []
     attr = lambda k, val: {'key': k, 'value': {'stringValue': val}}
-    for name in sorted(names, key=lambda n: -CASES[n][2]):
-        env, tenant, age, (code, text), _, _ = CASES[name]
+    for name in sorted(names, key=lambda n: -cases[n][2]):
+        env, tenant, age, (code, text), _, _ = cases[name]
         seconds = ages[name] if ages else age * 60
         svc = 'merchant-coop' if code == '7306' else 'dsp'
         for copy in range(2 if name in TWICE else 1):
             ts = str(now - seconds * 10**9 - (2 - copy) * 10**9)
             res = [attr('service.name', svc), attr('deployment.environment.name', env), attr('service.namespace', 'external')]
             if tenant: res.append(attr('service.tenant.name', tenant))
-            line = text(IDS[name])
+            line = text(ids[name])
             rec = {'timeUnixNano': ts, 'observedTimeUnixNano': ts, 'severityNumber': 21, 'severityText': 'Fatal',
-                   'body': {'stringValue': line}, 'attributes': [attr('scope_name', SCOPE[code]), attr('OrderId', IDS[name])]}
+                   'body': {'stringValue': line}, 'attributes': [attr('scope_name', SCOPE[code]), attr('OrderId', ids[name])]}
             resources.append({'resource': {'attributes': res}, 'scopeLogs': [{'scope': {'name': SCOPE[code]}, 'logRecords': [rec]}]})
     http('http://%s:3100/otlp/v1/logs' % loki, json.dumps({'resourceLogs': resources}).encode(), {'Content-Type': 'application/json'})
 
@@ -346,12 +362,10 @@ def judge(v, base, net, up):
         if len(got) != n: bad.append('unexpected email: %d other' % (len(got) - n))
         if not fleet_in_chat: bad.append('our chat did not hear that the held rule fails')
         return bad, table
-    seen = 0
     for case, (env, tenant, age, _line, want, want_chat) in CASES.items():
         i = IDS[case]
         if mode != 'normal': want = None
         mine = [m for m in got if i in m['text'] or i in m['html']]
-        seen += len(mine)
         heard = [a for a in chat if a['labels'].get('alertname', '').startswith('Local Critical') and i in a['labels'].get('event', '')]
         who = ', '.join(sorted({'live person' if LIVE_TO in m['to'] else 'tester' if TEST_TO in m['to'] else 'SOMEONE ELSE' for m in mine})) or '-'
         table.append('  %-18s fleet email: %-14s our chat: %s' % (case, who, 'yes' if heard else '-'))
@@ -365,12 +379,45 @@ def judge(v, base, net, up):
             link = '%s/#/orders/%s' % (LINK[tenant], i)
             if link not in m['text'] and link not in m['html']: bad.append('%s: the link %s is not in the email' % (case, link))
             if 'DSP_RECEIPT' in m['text'] + m['html']: bad.append('%s: the log line is in the email' % case)
-    if len(got) != seen: bad.append('unexpected email(s): %d with no made-up order number: %s' % (len(got) - seen, [m['subject'] for m in got][:3]))
+    stray = [m['subject'] for m in got if not any(i in m['text'] + m['html'] for i in IDS.values())]
+    if stray: bad.append('unexpected email(s) with no made-up order number: %s' % stray[:3])
+    if mode == 'normal' and len(got) != 2: bad.append('wanted one live list and one test list, got %d emails' % len(got))
     if mode != 'normal' and got: bad.append('unexpected email: %d sent, wanted none' % len(got))
     if v == 'shipped' and any(n for n in got):
         first = next((m for m in got if IDS['live-held'] in m['text']), got[0])
         table.append('  --- the live email ---\n  Subject: %s\n  %s' % (first['subject'], first['text'].replace('\n', '\n  ')))
     return bad, table
+
+def many(net, loki, batch, up):
+    """Ten orders held at once make ONE email that lists all ten. An eleventh, logged once, waits for the next hourly
+    email and is in it. Returns {variant: (failures, [])}."""
+    res = {v: ([] if up[v] else ['grafana did not start'], []) for v in batch}
+    names = list(MANY)
+    has = lambda m, name: MANY_IDS[name] in m['text'] + m['html']
+    live = lambda v: [m for m in mails(v, net) if LIVE_TO in m['to']]
+    start = time.time()
+    push(loki, names[:10], cases=MANY, ids=MANY_IDS)
+    print('batch', batch, ': ten held lines pushed, waiting 200 s')
+    time.sleep(200)
+    for v in batch:
+        if res[v][0]: continue
+        got = live(v)
+        if len(got) != 1: res[v][0].append('ten orders made %d emails, wanted 1' % len(got))
+        elif not all(has(got[0], n) for n in names[:10]): res[v][0].append('the one email does not list all ten orders')
+    push(loki, names[10:], cases=MANY, ids=MANY_IDS)
+    print('batch', batch, ': an eleventh pushed, waiting 420 s')
+    time.sleep(420)
+    for v in batch:
+        if not res[v][0] and len(live(v)) != 1: res[v][0].append('the eleventh order was mailed before the next hourly email')
+    if any(not res[v][0] for v in batch):
+        print('batch', batch, ': waiting for the hourly email')
+        time.sleep(max(0, start + 3900 - time.time()))
+        for v in batch:
+            if res[v][0]: continue
+            got = live(v)
+            if len(got) != 2: res[v][0].append('after an hour: %d emails, wanted 2' % len(got))
+            elif not any(has(m, names[10]) for m in got): res[v][0].append('the eleventh order never got its email')
+    return res
 
 def main():
     ap = argparse.ArgumentParser()
@@ -389,9 +436,10 @@ def main():
             clean(net)
             d('network', 'create', '--internal', net)
             results[v] = go_back(v, os.path.join(base, v + '-back'), net)
-        normal = [v for v in names if VARIANTS[v][2] not in ('lost', 'back')]
+        normal = [v for v in names if VARIANTS[v][2] not in ('lost', 'back', 'many')]
         lost = [v for v in names if VARIANTS[v][2] == 'lost']
-        batches = [normal[i:i + a.batch] for i in range(0, len(normal), a.batch)] + ([lost] if lost else [])
+        digest = [v for v in names if VARIANTS[v][2] == 'many']
+        batches = [normal[i:i + a.batch] for i in range(0, len(normal), a.batch)] + ([lost] if lost else []) + ([digest] if digest else [])
         for n, batch in enumerate(batches):
             clean(net)
             d('network', 'create', '--internal', net)
@@ -415,6 +463,9 @@ def main():
                 if up[v]:   # no run() here: a container that has just stopped is judged below, it must not end the run
                     said = subprocess.run(DOCKER + ['exec', '%s-%s-grafana' % (TAG, v), 'grafana', 'server', '-v'], capture_output=True, text=True)
                     print(v, 'grafana', said.stdout.strip() or said.stderr.strip()[-200:])
+            if VARIANTS[batch[0]][2] == 'many':
+                results.update(many(net, loki, batch, up))
+                continue
             if VARIANTS[batch[0]][2] == 'lost':
                 # 150 s short of the 90 minute window: mailed at once, gone from the window two evaluations later.
                 push(loki, ['live-held'], ages={'live-held': 90 * 60 - 150})

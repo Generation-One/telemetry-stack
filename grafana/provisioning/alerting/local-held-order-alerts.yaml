@@ -85,15 +85,14 @@ contactPoints:
         disableResolveMessage: true
         settings:
           addresses: '$__env{HELD_ORDER_EMAIL_LIVE};'
-          subject: 'Local: an order''s money is waiting for your decision'
+          subject: 'Local: money is waiting for your decision ({{ len .Alerts.Firing }} listed)'
           message: |-
+            Money is waiting for your decision on these orders:
             {{ range .Alerts.Firing }}
-            An order's money is waiting for a decision.
-
             Order number: {{ .Labels.order_id }}
             Open it on your fleet's screen: {{ .Annotations.order_link }}
-
-            What to do, today:
+            {{ end }}
+            What to do for each order, today:
             1. Open the order and reload the page.
             2. Find out what happened first: ask the courier or the restaurant.
             3. Open the Advanced tab, then Failure Result. "None (Clear Failure)" means delivered. Any other choice means not delivered.
@@ -101,29 +100,27 @@ contactPoints:
             4. Type a reason, press Apply, read the message and press Confirm. The decision is final.
             If you chose not delivered: this does not refund the customer by itself. Ask the co-op admin to check for a refund and to make one if none was asked for.
             If the order had been cancelled and you chose delivered: tell Local, and refund nothing more.
-
-            You get this email again every few hours until the order is decided (one more can arrive just after you decide).
-            {{ end }}
+            This email lists every order still waiting. If another one starts waiting, a new list reaches you within the hour. The list also comes again every few hours until all are decided (an order you have just decided can still be on it).
 
   - orgId: 1
     name: fleet-held-orders-test
     receivers:
       - uid: fleet-held-orders-test-email
         type: email
+        # No "resolved" mail: an alert that clears only means the line stopped, not that the order was dealt with.
         disableResolveMessage: true
         settings:
           addresses: '$__env{HELD_ORDER_EMAIL_TEST};'
-          subject: 'TEST - Local: a test order is waiting for a decision'
+          subject: 'TEST - Local: test orders are waiting for a decision ({{ len .Alerts.Firing }} listed)'
           message: |-
+            TEST: this is a test server, not real orders.
+
+            Money is waiting for a decision on these orders:
             {{ range .Alerts.Firing }}
-            TEST: this is a test server, not a real order.
-
-            An order's money is waiting for a decision.
-
             Order number: {{ .Labels.order_id }}
             Open it on the test fleet's screen: {{ .Annotations.order_link }}
-
-            What to do:
+            {{ end }}
+            What to do for each order:
             1. Open the order and reload the page.
             2. Find out what happened first: ask the courier or the restaurant.
             3. Open the Advanced tab, then Failure Result. "None (Clear Failure)" means delivered. Any other choice means not delivered.
@@ -131,4 +128,4 @@ contactPoints:
             4. Type a reason, press Apply, read the message and press Confirm. The decision is final.
             If you chose not delivered: this does not refund the customer by itself. Ask the co-op admin to check for a refund and to make one if none was asked for.
             If the order had been cancelled and you chose delivered: tell Local, and refund nothing more.
-            {{ end }}
+            This email lists every test order still waiting. If another one starts waiting, a new list comes within the hour. The list also comes again once a day.

@@ -74,11 +74,11 @@ services:
       - GF_AUTH_DISABLE_LOGIN_FORM=true
       - GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN=false
       - GF_AUTH_DISABLE_SIGNOUT_MENU=true
-      # Mail (T-1223): Brevo's SMTP relay, for the held-order email. OFF until the server's .env says
-      # GRAFANA_SMTP_ENABLED=true AND the key file is there (see "entrypoint" above). The login name and the two
+      # Mail (T-1223), for the held-order email. OFF until the server's .env says
+      # GRAFANA_SMTP_ENABLED=true AND the key file is there (see "entrypoint" above). The mail server, the login name and the two
       # addresses come from the server's .env; none of them is in git. README, "Held orders", has the order.
       - GF_SMTP_ENABLED=${GRAFANA_SMTP_ENABLED:-false}
-      - GF_SMTP_HOST=smtp-relay.brevo.com:587
+      - GF_SMTP_HOST=${GRAFANA_SMTP_HOST:-}
       - GF_SMTP_STARTTLS_POLICY=MandatoryStartTLS
       - GF_SMTP_USER=${GRAFANA_SMTP_USER:-}
       - GF_SMTP_FROM_ADDRESS=no-reply@generation.one

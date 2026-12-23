@@ -189,22 +189,25 @@ policies:
         group_wait: 30s
         group_interval: 5m
         repeat_interval: 4h
+      # Routes 2 and 3 BOUND THE NUMBER OF EMAILS (README, "How many emails"): one list of all held orders, never one
+      # email per order, and at most one an hour. Keep group_interval below the rule's 90 minute window, or an order
+      # can clear before the next email and never be mailed.
       # 2. A held order on a test server: the test address.
       - receiver: fleet-held-orders-test
         object_matchers:
           - ['team', '=', 'fleet']
           - ['env', '=', 'test']
-        group_by: ['alertname', 'order_id']
+        group_by: ['alertname']
         group_wait: 30s
-        group_interval: 5m
+        group_interval: 1h
         repeat_interval: 24h
-      # 3. A held order on the live fleet: the fleet's named person, one email per order.
+      # 3. A held order on the live fleet: the fleet's named person.
       - receiver: fleet-held-orders-live
         object_matchers:
           - ['team', '=', 'fleet']
-        group_by: ['alertname', 'order_id']
+        group_by: ['alertname']
         group_wait: 30s
-        group_interval: 5m
+        group_interval: 1h
         repeat_interval: 4h
       # The test box first (first match wins): same contact point, repeats once a day, not every 4 hours.
       - receiver: local-platform-lead
