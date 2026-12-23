@@ -38,7 +38,8 @@ services:
   # Protected by Pomerium - access via https://grafana.localhost
   grafana:
     container_name: grafana
-    image: grafana/grafana-oss
+    # Pinned to the version that runs on the server (T-1223). Recreating the container must not change the version.
+    image: grafana/grafana-oss:12.3.0
     ports:
       - "127.0.0.1:3005:3000"
     volumes:
@@ -58,6 +59,22 @@ services:
       - GF_AUTH_DISABLE_LOGIN_FORM=true
       - GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN=false
       - GF_AUTH_DISABLE_SIGNOUT_MENU=true
+      # Mail (T-1223): Brevo's SMTP relay. OFF until the server's .env says GRAFANA_SMTP_ENABLED=true, so nothing here
+      # needs a key or an address before then. The key is read from a private file that is not in git
+      # (grafana/provisioning/secrets/smtp-key); the login name and the addresses come from the server's .env.
+      # README, "Held orders", has the order: key file first, then the .env lines.
+      - GF_SMTP_ENABLED=${GRAFANA_SMTP_ENABLED:-false}
+      - GF_SMTP_HOST=smtp-relay.brevo.com:587
+      - GF_SMTP_STARTTLS_POLICY=MandatoryStartTLS
+      - GF_SMTP_USER=${GRAFANA_SMTP_USER:-}
+      # Empty by default: the image's start script skips an empty __FILE variable.
+      - GF_SMTP_PASSWORD__FILE=${GRAFANA_SMTP_PASSWORD_FILE:-}
+      - GF_SMTP_FROM_ADDRESS=no-reply@generation.one
+      - GF_SMTP_FROM_NAME=Local alerts
+      # Addresses of the fleet's named person (live) and of the tester. Unset, they are addresses that can never
+      # receive mail (.invalid), because Grafana does not start with an email contact point that has no address.
+      - HELD_ORDER_EMAIL_LIVE=${HELD_ORDER_EMAIL_LIVE:-held-orders-live@example.invalid}
+      - HELD_ORDER_EMAIL_TEST=${HELD_ORDER_EMAIL_TEST:-held-orders-test@example.invalid}
     restart: unless-stopped
 
   # http://localhost:9090/
