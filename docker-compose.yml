@@ -38,8 +38,9 @@ services:
   # Protected by Pomerium - access via https://grafana.localhost
   grafana:
     container_name: grafana
-    # Pinned to the version that runs on the server (T-1223). Recreating the container must not change the version.
-    image: grafana/grafana-oss:12.3.0
+    # Pinned (T-1223): recreating the container must not change the version. Compared with what the server runs before
+    # the roll-out (README, "Held orders", step 3).
+    image: grafana/grafana:12.3.0
     # The mail key (T-1223). The image's own start script (/run.sh) stops if GF_SMTP_PASSWORD__FILE names a file it
     # cannot read, so the variable is set here, and only when the key file is there and readable. Without it mail is
     # switched off and Grafana starts as usual: a missing key never stops Grafana or our alerts.

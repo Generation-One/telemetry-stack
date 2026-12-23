@@ -98,7 +98,7 @@ contactPoints:
             3. Open the Advanced tab, then Failure Result. "None (Clear Failure)" means delivered. Any other choice means not delivered.
                If the screen refuses "None (Clear Failure)", stop and call Local before you change anything else.
             4. Type a reason, press Apply, read the message and press Confirm. The decision is final.
-            If you chose not delivered: this does not refund the customer by itself. Ask the co-op admin to check for a refund and to make one if none was asked for.
+            If you chose not delivered: always ask Local for the co-op's full refund for this order. Your decision does not refund the customer by itself. It is safe to ask even if a refund was already made.
             If the order had been cancelled and you chose delivered: tell Local, and refund nothing more.
             This email lists every order still waiting. If another one starts waiting, a new list reaches you within the hour. The list also comes again every few hours until all are decided (an order you have just decided can still be on it).
 
@@ -126,6 +126,6 @@ contactPoints:
             3. Open the Advanced tab, then Failure Result. "None (Clear Failure)" means delivered. Any other choice means not delivered.
                If the screen refuses "None (Clear Failure)", stop and call Local before you change anything else.
             4. Type a reason, press Apply, read the message and press Confirm. The decision is final.
-            If you chose not delivered: this does not refund the customer by itself. Ask the co-op admin to check for a refund and to make one if none was asked for.
+            If you chose not delivered: always ask Local for the co-op's full refund for this order. Your decision does not refund the customer by itself. It is safe to ask even if a refund was already made.
             If the order had been cancelled and you chose delivered: tell Local, and refund nothing more.
             This email lists every test order still waiting. If another one starts waiting, a new list comes within the hour. The list also comes again once a day.

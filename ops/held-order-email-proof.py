@@ -235,7 +235,7 @@ def start_variant(v, base, net, data_from, volume=None):
 
 API = {'X-Forwarded-Email': 'proof@example.invalid'}
 
-def wait_up(v, net, seconds=240):
+def wait_up(v, net, seconds=600):
     name = '%s-%s-grafana' % (TAG, v)
     end = time.time() + seconds
     while time.time() < end:
