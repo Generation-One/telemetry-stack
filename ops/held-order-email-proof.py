@@ -121,6 +121,7 @@ VARIANTS = {
 
 # ---------------------------------------------------------------- docker
 DOCKER = ['docker']
+urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))   # containers, never a proxy
 
 def run(args, **kw):
     p = subprocess.run(args, capture_output=True, text=True, **kw)
@@ -211,6 +212,7 @@ def start_variant(v, base, net, data_from, volume=None):
     if data_from:
         shutil.copytree(data_from, work + '/data', symlinks=True)
         run(['chown', '-R', '472:0', work + '/data'])
+        run(['chmod', '-R', 'u+rwX,go-rwx', work + '/data'])   # it holds users, tokens and stored secrets
         volume = work + '/data'
     start_grafana(v, work, net, settings, files['docker-compose.yml'], volume)
     return work, files
@@ -264,7 +266,7 @@ def chat_alerts(base, v):
 def mails(v, net):
     url = 'http://%s:8025/api/v1/' % ip('%s-%s-mail' % (TAG, v), net)
     out = []
-    for m in json.loads(http(url + 'messages?limit=200')[1])['messages']:
+    for m in json.loads(http(url + 'messages?limit=200')[1])['messages'] or []:
         full = json.loads(http(url + 'message/' + m['ID'])[1])
         body = full.get('HTML') or ''
         text = full.get('Text') or ''
@@ -398,8 +400,6 @@ def main():
             d('run', '-d', '--name', TAG + '-loki', '--network', net, '--network-alias', 'loki', '--label', TAG, '--memory', '768m',
               '--tmpfs', '/tmp/loki:rw,mode=1777,size=300m', '-v', base + '/loki-config.yaml:/etc/loki/local-config.yaml:ro',
               LOKI_IMAGE, '-config.file=/etc/loki/local-config.yaml')
-            for v in batch:
-                start_variant(v, os.path.join(base, str(n)), net, a.data_from)
             loki = ip(TAG + '-loki', net)
             for _ in range(60):
                 try:
@@ -408,6 +408,8 @@ def main():
                     time.sleep(2)
             else:
                 raise SystemExit('NOT RUN: loki never became ready')
+            for v in batch:
+                start_variant(v, os.path.join(base, str(n)), net, a.data_from)
             up = {v: wait_up(v, net) for v in batch}
             for v in batch:
                 if up[v]:   # no run() here: a container that has just stopped is judged below, it must not end the run
