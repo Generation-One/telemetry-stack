@@ -38,7 +38,7 @@ groups:
               datasource: { type: loki, uid: P8E80F9AEF21F6940 }
               queryType: instant
               editorMode: code
-              expr: 'label_replace(sum by (deployment_environment_name, service_tenant_name, order_id) (count_over_time({service_name="dsp"} | severity_text="Fatal" |= "DSP_RECEIPT_ISSUANCE_FAILED (7709)" |= "(attempts 0, code DELIVERY_NOT_READY, " | deployment_environment_name="dev" or service_tenant_name="localcoop" | regexp `DSP_RECEIPT_ISSUANCE_FAILED \(7709\): Order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):` [90m])), "env", "test", "deployment_environment_name", "dev")'
+              expr: 'label_replace(sum by (deployment_environment_name, service_tenant_name, order_id) (count_over_time({service_name="dsp"} |= "DSP_RECEIPT_ISSUANCE_FAILED (7709)" |= "(attempts 0, code DELIVERY_NOT_READY, " | severity_text="Fatal" | deployment_environment_name="dev" or service_tenant_name="localcoop" | regexp `DSP_RECEIPT_ISSUANCE_FAILED \(7709\): Order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):` [90m])), "env", "test", "deployment_environment_name", "dev")'
           - refId: B
             datasourceUid: __expr__
             model:
@@ -66,7 +66,7 @@ groups:
         annotations:
           summary: '{{ if $labels.order_id }}An order''s money is waiting for a decision: order {{ $labels.order_id }}{{ else }}The held-order alert itself is failing: its query to Loki did not run{{ end }}'
           # The fleet's own screen, per tenant. The last address is used for a tenant not named here (live: none).
-          order_link: '{{ $t := index $labels "service_tenant_name" }}https://{{ if eq $t "localcoop" }}fleet.the-local.one/ops{{ else if eq $t "dev1a" }}dev1a.generation.one/dsp/ops{{ else if eq $t "dev1b" }}dev1b.generation.one/dsp/ops{{ else if eq $t "demo" }}demo-dsp.the-local.one/ops{{ else }}red-fleet.the-local.one/ops{{ end }}/#/orders/{{ index $labels "order_id" }}'
+          order_link: '{{ if index $labels "order_id" }}{{ $t := index $labels "service_tenant_name" }}https://{{ if eq $t "localcoop" }}fleet.the-local.one/ops{{ else if eq $t "dev1a" }}dev1a.generation.one/dsp/ops{{ else if eq $t "dev1b" }}dev1b.generation.one/dsp/ops{{ else if eq $t "demo" }}demo-dsp.the-local.one/ops{{ else }}red-fleet.the-local.one/ops{{ end }}/#/orders/{{ index $labels "order_id" }}{{ end }}'
           description: 'A held order (7709, attempts 0, DELIVERY_NOT_READY) is emailed to the fleet''s named person; our alert chat gets the same line through the 77xx Critical rule.'
         isPaused: false
 

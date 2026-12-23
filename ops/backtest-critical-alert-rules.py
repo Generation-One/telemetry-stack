@@ -5,11 +5,11 @@ line in the same block under both, none in no rule, none in two rules. Run ON th
 `sudo docker exec grafana curl http://loki:3100`; needs PyYAML).
 usage: backtest-critical-alert-rules.py <old-rules.yaml> <new-rules.yaml>
 """
-import json, subprocess, sys, urllib.parse, yaml
+import json, re, subprocess, sys, urllib.parse, yaml
 def run(yaml_path):
     rules = yaml.safe_load(open(yaml_path))['groups'][0]['rules']; res = {}
     for r in rules:
-        expr = r['data'][0]['model']['expr'].replace('[5m]', '[30d]')
+        expr = re.sub(r'\[\d+m\]', '[30d]', r['data'][0]['model']['expr'])   # every window, not only 5m
         out = subprocess.run(['sudo','-n','docker','exec','grafana','curl','-s','-G','http://loki:3100/loki/api/v1/query','--data-urlencode','query='+expr], capture_output=True, text=True).stdout
         d = json.loads(out)
         if d.get('status') != 'success': print('ERR', r['uid'], str(d)[:300]); sys.exit(1)
