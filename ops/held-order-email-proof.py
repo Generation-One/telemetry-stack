@@ -38,7 +38,7 @@ T7709 = ('DSP_RECEIPT_ISSUANCE_FAILED (7709): Order {id}: DSP delivery receipt i
 T7708 = ('DSP_ORDER_REOFFER_CAP_REACHED (7708): Order {id}: DSP automatic re-offer stopped at cap; order remains open in Initializing '
          'for manual re-dispatch or cancellation until an operator acts (SYNTHETIC, attempts 3/3, created 2026-01-01T00:00:00Z).')
 T7306 = 'PAYOUT_HELD (7306): Payout {id} was held after a final gateway refusal (SYNTHETIC).'
-FIELD = 'order.waypoints.schedule.utcEndedActual'   # what a dev server prints; Production prints [redacted]
+FIELD = 'order.waypoints.schedule.utcEndedActual'   # if a server ever prints it; dev1 printed [redacted] on 23 Dec
 SCOPE = {'7709': 'G1.Dsp.Domains.Documents.LoggingDspReceiptAlerts', '7708': 'G1.Dsp.Domains.Offers.Contracts.LoggingDispatchAlerts',
          '7306': 'G1.Hub.Payments.Tasks.PayoutExecutionService'}
 LINK = {'localcoop': 'https://fleet.the-local.one/ops', 'dev1a': 'https://dev1a.generation.one/dsp/ops',
@@ -51,7 +51,7 @@ def held(a=0, c='DELIVERY_NOT_READY', f='[redacted]'):
 CASES = {
     'live-held':         ('prod', 'localcoop', 0,   held(),                  'live', True),
     'test-held':         ('dev',  'dev1a',     0,   held(f=FIELD),           'test', True),
-    'test-held-red':     ('dev',  'red-fleet', 0,   held(f=FIELD),           'test', True),
+    'test-held-red':     ('dev',  'red-fleet', 0,   held(),                  'test', True),   # as dev1 printed it
     'live-held-60min':   ('prod', 'localcoop', 60,  held(),                  'live', True),
     'live-held-100min':  ('prod', 'localcoop', 100, held(),                  None,   False),
     'split-missing':     ('prod', 'localcoop', 0,   held(c='DELIVERY_SPLIT_MISSING'), None, True),
