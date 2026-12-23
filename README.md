@@ -141,7 +141,7 @@ builder.Services.AddOpenTelemetry()
 
 ## How long things are kept
 
-Logs sent to this stack have one place, Loki, and one keeping time, 30 days: `limits_config.retention_period` in `loki-config.yaml` (the Helm chart takes `loki.retention` from `values.yaml`). Loki removes a block of lines once the newest line in it is 30 days old, so removal can trail by a few hours. The collector only passes logs on, and its own container log is capped at three files of 10 MB. Traces are kept 2 hours: `block_retention` in `tempo-config.yaml` (the Helm chart sets no trace period, so Tempo's default of 14 days applies). Not every image is pinned to a version, so read the values back from the running server after an update.
+Logs sent to this stack have one place, Loki, and one keeping time, 30 days: `limits_config.retention_period` in `loki-config.yaml` (`loki.retention` in the Helm chart's `values.yaml`). Loki removes a block of lines once its newest line is 30 days old, so removal trails by a few hours. Grafana's alert history quotes the start of the line that raised an alert and is kept the same 30 days (`docker-compose.yml`). The collector only passes logs on; in `docker-compose.yml` its own container log is capped at three files of 10 MB. Traces are kept 2 hours: `block_retention` in `tempo-config.yaml` (the Helm chart sets no trace period, so Tempo's default of 14 days applies). Images are not all pinned, so read the values back from the running server after an update.
 
 ## Test Data
 
