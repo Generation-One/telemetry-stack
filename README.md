@@ -299,7 +299,7 @@ Added 23 Dec 2026 (T-1223). A held order is a delivery order that has ended whil
 
 Mail goes through `smtp-relay.brevo.com:587` with STARTTLS required, from `no-reply@generation.one`.
 
-**A missing file or setting does not stop Grafana.** The container's start checks the key file: absent, empty or unreadable means mail is switched off, the log says `held-order mail is OFF`, and every other alert works as before. A missing address means that email fails to send, and Grafana starts all the same.
+**A missing file or setting does not stop Grafana.** The container's start checks the key file: absent, empty or unreadable means mail is switched off, the log says `held-order mail is OFF`, and every other alert works as before. A missing address means nobody gets that email, and Grafana starts all the same.
 
 ### Roll-out, in this order
 
@@ -307,7 +307,7 @@ Mail goes through `smtp-relay.brevo.com:587` with STARTTLS required, from `no-re
 2. In Brevo: make the SMTP key, and allow this server if Brevo's allowed list is on for SMTP keys.
 3. Note what runs today (`sudo docker exec grafana grafana server -v`: 12.3.0, the pinned version) and keep a copy of `docker-compose.yml`, `grafana/provisioning/alerting/` and `.env`.
 4. Put the key file in place, then the `.env` lines, then the new `docker-compose.yml` and alerting files.
-5. Recreate **only** Grafana: `sudo docker compose up -d --no-deps grafana`. A `docker restart` is not enough (new environment settings need a new container). Its data is in a volume and stays.
+5. Recreate **only** Grafana: `sudo docker compose up -d --no-deps grafana`. A `docker restart` is not enough (new environment settings need a new container). Its data is in a volume and stays. Compose fetches `grafana/grafana-oss:12.3.0` if the box does not hold it under that name.
 6. Check: `sudo docker logs grafana 2>&1 | grep -i -E "held-order|provision|smtp|level=error"` shows no provisioning error and no `held-order mail is OFF`; in Grafana the rule "Local held order waiting for a decision" is there and healthy, the two `fleet-held-orders-*` contact points exist, the default policy goes to `local-platform-lead`, and the other rules are as before.
 7. After the move, before relying on it: in Explore, `{service_name="dsp"} | service_tenant_name="localcoop"` shows the live fleet's lines (no line with that tenant means no email), and `https://fleet.the-local.one/ops/` opens the fleet's screen (the link in the email).
 8. Test the mail: Alerting > Contact points > new contact point, type Email, your own address, **Test**, then leave without saving. Then make one held order on a test server: the test address gets the email within about 3 minutes, and its link opens that order.

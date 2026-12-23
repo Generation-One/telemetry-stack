@@ -163,8 +163,10 @@ def start_variant(v, base, net, data_from):
     write(prov + '/secrets/local-live-alerts-webhook-url', 'http://chat-%s:8080/cgi-bin/alert' % v)
     if settings in ('full', 'no-address'):
         write(prov + '/secrets/smtp-key', KEY + '\n')
-    for root, dirs, _files in os.walk(work):
+    for root, dirs, names in os.walk(work):   # Grafana runs as user 472: readable whatever the runner's umask
         os.chmod(root, 0o755)
+        for f in names:
+            os.chmod(os.path.join(root, f), 0o644)
     www = work + '/www'
     write(www + '/cgi-bin/alert', '#!/bin/sh\necho "Content-type: text/plain"; echo\ncat > /www/posts/$(date -u +%s).$$\necho ok\n', 0o755)
     os.makedirs(www + '/posts'); os.chmod(www, 0o755); os.chmod(www + '/cgi-bin', 0o755); os.chmod(www + '/posts', 0o777)
@@ -213,8 +215,10 @@ def wait_up(v, net, seconds=240):
     return False
 
 def push(loki, names):
-    """Oldest first, so Loki accepts the older lines."""
+    """Oldest first, so Loki accepts the older lines; ONE request, so no rule run sees half of them (a late one would
+    wait for the policy's 5 minute group interval)."""
     now = time.time_ns()
+    resources = []
     attr = lambda k, val: {'key': k, 'value': {'stringValue': val}}
     for name in sorted(names, key=lambda n: -CASES[n][2]):
         env, tenant, age, (code, text), _, _ = CASES[name]
@@ -226,8 +230,8 @@ def push(loki, names):
             line = text(IDS[name])
             rec = {'timeUnixNano': ts, 'observedTimeUnixNano': ts, 'severityNumber': 21, 'severityText': 'Fatal',
                    'body': {'stringValue': line}, 'attributes': [attr('scope_name', SCOPE[code]), attr('OrderId', IDS[name])]}
-            body = {'resourceLogs': [{'resource': {'attributes': res}, 'scopeLogs': [{'scope': {'name': SCOPE[code]}, 'logRecords': [rec]}]}]}
-            http('http://%s:3100/otlp/v1/logs' % loki, json.dumps(body).encode(), {'Content-Type': 'application/json'})
+            resources.append({'resource': {'attributes': res}, 'scopeLogs': [{'scope': {'name': SCOPE[code]}, 'logRecords': [rec]}]})
+    http('http://%s:3100/otlp/v1/logs' % loki, json.dumps({'resourceLogs': resources}).encode(), {'Content-Type': 'application/json'})
 
 def chat_alerts(base, v):
     out, posts = [], os.path.join(base, v, 'www', 'posts')
@@ -321,9 +325,10 @@ def main():
             batch = names[n:n + a.batch]
             clean(net)
             d('network', 'create', '--internal', net)
+            write(os.path.join(base, 'loki-config.yaml'), open(os.path.join(REPO, 'loki-config.yaml')).read())
             if d('network', 'inspect', net, '--format', '{{.Internal}}') != 'true': raise SystemExit('NOT RUN: the network is not internal')
             d('run', '-d', '--name', TAG + '-loki', '--network', net, '--network-alias', 'loki', '--label', TAG, '--memory', '768m',
-              '--tmpfs', '/tmp/loki:rw,mode=1777,size=300m', '-v', REPO + '/loki-config.yaml:/etc/loki/local-config.yaml:ro',
+              '--tmpfs', '/tmp/loki:rw,mode=1777,size=300m', '-v', base + '/loki-config.yaml:/etc/loki/local-config.yaml:ro',
               LOKI_IMAGE, '-config.file=/etc/loki/local-config.yaml')
             for v in batch:
                 start_variant(v, os.path.join(base, str(n)), net, a.data_from)
