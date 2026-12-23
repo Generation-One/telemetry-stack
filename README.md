@@ -309,7 +309,8 @@ Mail goes through `smtp-relay.brevo.com:587` with STARTTLS required, from `no-re
 4. Put the key file in place, then the `.env` lines, then the new `docker-compose.yml` and alerting files.
 5. Recreate **only** Grafana: `sudo docker compose up -d --no-deps grafana`. A `docker restart` is not enough (new environment settings need a new container). Its data is in a volume and stays.
 6. Check: `sudo docker logs grafana 2>&1 | grep -i -E "held-order|provision|smtp|level=error"` shows no provisioning error and no `held-order mail is OFF`; in Grafana the rule "Local held order waiting for a decision" is there and healthy, the two `fleet-held-orders-*` contact points exist, the default policy goes to `local-platform-lead`, and the other rules are as before.
-7. Test the mail: Alerting > Contact points > new contact point, type Email, your own address, **Test**, then leave without saving. Then make one held order on a test server: the test address gets the email within about 3 minutes, and its link opens that order.
+7. After the move, before relying on it: in Explore, `{service_name="dsp"} | service_tenant_name="localcoop"` shows the live fleet's lines (no line with that tenant means no email), and `https://fleet.the-local.one/ops/` opens the fleet's screen (the link in the email).
+8. Test the mail: Alerting > Contact points > new contact point, type Email, your own address, **Test**, then leave without saving. Then make one held order on a test server: the test address gets the email within about 3 minutes, and its link opens that order.
 
 ### Way back
 

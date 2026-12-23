@@ -11,9 +11,9 @@ throwaway Loki on a Docker network with NO ROUTE OUT. It pushes made-up log line
 usage: held-order-email-proof.py [--only v1,v2] [--batch N] [--data-from DIR] [--keep]
   --data-from  start each Grafana from a copy of this Grafana data folder (a copy of the real database: run as root, on
                the server that has it). Without it the database is empty.
-Exit 0 only when every variant that ran behaved as wanted. A variant that was not run is listed as NOT RUN.
+Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
 """
-import argparse, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+import argparse, html, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TAG = 't1223-proof'
@@ -244,8 +244,14 @@ def mails(v, net):
     out = []
     for m in json.loads(http(url + 'messages?limit=200')[1])['messages']:
         full = json.loads(http(url + 'message/' + m['ID'])[1])
+        body = full.get('HTML') or ''
+        text = full.get('Text') or ''
+        if not text.strip():   # Grafana sends HTML only: strip it, for the printout
+            plain = re.sub(r'(?s)<(style|head)\b.*?</\1>|<!--.*?-->', ' ', body)
+            plain = html.unescape(re.sub(r'<br\s*/?>', '\n', plain))
+            text = '\n'.join(l.strip() for l in re.sub(r'<[^>]+>', ' ', plain).splitlines() if l.strip())
         out.append({'to': [a['Address'] for a in (full.get('To') or []) + (full.get('Bcc') or [])], 'subject': full.get('Subject', ''),
-                    'text': full.get('Text') or full.get('HTML', '')})
+                    'text': text, 'html': body})
     return out
 
 def judge(v, base, net, up):
@@ -277,7 +283,7 @@ def judge(v, base, net, up):
     for case, (env, tenant, age, _line, want, want_chat) in CASES.items():
         i = IDS[case]
         if mode != 'normal': want = None
-        mine = [m for m in got if i in m['text']]
+        mine = [m for m in got if i in m['text'] or i in m['html']]
         seen += len(mine)
         heard = [a for a in chat if a['labels'].get('alertname', '').startswith('Local Critical') and i in a['labels'].get('event', '')]
         who = ', '.join(sorted({'live person' if LIVE_TO in m['to'] else 'tester' if TEST_TO in m['to'] else 'SOMEONE ELSE' for m in mine})) or '-'
@@ -290,8 +296,8 @@ def judge(v, base, net, up):
             if m['to'] != [to]: bad.append('%s: fleet email went to %s' % (case, m['to']))
             if m['subject'].startswith('TEST') != (want == 'test'): bad.append('%s: wrong subject %r' % (case, m['subject']))
             link = '%s/#/orders/%s' % (LINK[tenant], i)
-            if link not in m['text']: bad.append('%s: the link %s is not in the email' % (case, link))
-            if 'DSP_RECEIPT' in m['text']: bad.append('%s: the log line is in the email' % case)
+            if link not in m['text'] and link not in m['html']: bad.append('%s: the link %s is not in the email' % (case, link))
+            if 'DSP_RECEIPT' in m['text'] + m['html']: bad.append('%s: the log line is in the email' % case)
     if len(got) != seen: bad.append('unexpected email(s): %d with no made-up order number: %s' % (len(got) - seen, [m['subject'] for m in got][:3]))
     if mode != 'normal' and got: bad.append('unexpected email: %d sent, wanted none' % len(got))
     if v == 'shipped' and any(n for n in got):
@@ -331,7 +337,9 @@ def main():
                 raise SystemExit('NOT RUN: loki never became ready')
             up = {v: wait_up(v, net) for v in batch}
             for v in batch:
-                if up[v]: print(v, 'grafana', d('exec', '%s-%s-grafana' % (TAG, v), 'grafana', 'server', '-v'))
+                if up[v]:   # no run() here: a container that has just stopped is judged below, it must not end the run
+                    said = subprocess.run(DOCKER + ['exec', '%s-%s-grafana' % (TAG, v), 'grafana', 'server', '-v'], capture_output=True, text=True)
+                    print(v, 'grafana', said.stdout.strip() or said.stderr.strip()[-200:])
             push(loki, list(CASES))
             print('batch', batch, ': lines pushed, waiting 200 s')
             time.sleep(200)
