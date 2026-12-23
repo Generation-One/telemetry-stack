@@ -83,10 +83,10 @@ services:
       - GF_SMTP_USER=${GRAFANA_SMTP_USER:-}
       - GF_SMTP_FROM_ADDRESS=no-reply@generation.one
       - GF_SMTP_FROM_NAME=Local alerts
-      # Addresses of the fleet's named person (live) and of the tester. Unset, they are addresses that can never
-      # receive mail (.invalid), because Grafana does not start with an email contact point that has no address.
-      - HELD_ORDER_EMAIL_LIVE=${HELD_ORDER_EMAIL_LIVE:-held-orders-live@example.invalid}
-      - HELD_ORDER_EMAIL_TEST=${HELD_ORDER_EMAIL_TEST:-held-orders-test@example.invalid}
+      # Addresses of the fleet's named person (live) and of the tester, from the server's .env. Empty means nobody is
+      # mailed; Grafana still starts (local-held-order-alerts.yaml says why).
+      - HELD_ORDER_EMAIL_LIVE=${HELD_ORDER_EMAIL_LIVE:-}
+      - HELD_ORDER_EMAIL_TEST=${HELD_ORDER_EMAIL_TEST:-}
     restart: unless-stopped
 
   # http://localhost:9090/

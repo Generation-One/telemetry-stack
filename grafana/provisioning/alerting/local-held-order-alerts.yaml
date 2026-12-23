@@ -15,7 +15,10 @@
 # TEST address (env=test). When another live fleet joins, add it in three places: the tenant filter in the query, the
 # screen address in the "order_link" annotation, and an address of its own (README: "Held orders").
 #
-# NO ADDRESS IN THIS FILE. The two addresses come from the server's own .env. Keep every "$" and every address-like
+# NO ADDRESS IN THIS FILE. The two addresses come from the server's own .env. THE ";" AFTER EACH ONE MATTERS: Grafana
+# does not start when an email contact point has an empty address setting, and the setting is empty when the variable
+# is missing (an old container that was only restarted, say). With the ";" it starts, and that mail fails to send.
+# Keep every "$" (except these two) and every address-like
 # string out of the contact point settings: Grafana expands "$" there, and ops/critical-alert-proof.sh refuses any
 # "://" in a contact point that is not its own test receiver.
 apiVersion: 1
@@ -79,7 +82,7 @@ contactPoints:
         # No "resolved" mail: an alert that clears only means the line stopped, not that the order was dealt with.
         disableResolveMessage: true
         settings:
-          addresses: '$__env{HELD_ORDER_EMAIL_LIVE}'
+          addresses: '$__env{HELD_ORDER_EMAIL_LIVE};'
           subject: 'Local: an order''s money is waiting for your decision'
           message: |-
             {{ range .Alerts.Firing }}
@@ -107,7 +110,7 @@ contactPoints:
         type: email
         disableResolveMessage: true
         settings:
-          addresses: '$__env{HELD_ORDER_EMAIL_TEST}'
+          addresses: '$__env{HELD_ORDER_EMAIL_TEST};'
           subject: 'TEST - Local: a test order is waiting for a decision'
           message: |-
             {{ range .Alerts.Firing }}
