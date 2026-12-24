@@ -457,7 +457,7 @@ For Grafana's alerts: write `grafana/duty-person/<way>.yaml` with the same two c
 
 ### Proof
 
-`python3 ops/duty-person-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about 80 minutes, never timed) starts throwaway Grafana 12.3.0, Loki, Prometheus, a receiver in place of our chat and a stand-in for Pushover on networks with no route out, and prints who got what; each switch-off must turn it red for its own reason. It also runs the watcher's tests and their switch-offs.
+`python3 ops/duty-person-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about an hour and a half, never timed) starts throwaway Grafana 12.3.0, Loki, Prometheus, a receiver in place of our chat and a stand-in for Pushover on networks with no route out, and prints who got what; each switch-off must turn it red for its own reason. It also runs the watcher's tests and their switch-offs.
 
 ## Watching the watcher
 
