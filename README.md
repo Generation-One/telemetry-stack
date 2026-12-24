@@ -441,7 +441,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 
 - **The alert server and the watcher's server both down.**
 - **The way to the person broken** (a wrong or withdrawn key, Pushover down, the phone off or the app signed out): it shows only in Grafana's log and the watcher's journal. Nothing watches it, so see one arrive again now and then. Our chat is still told while the Arc host is up.
-- **A Grafana that runs and answers health but sends nothing:** the watcher only asks whether it answers.
+- **An alert server that answers but cannot send** (its way out, its names or Grafana's sending broken): the watcher only asks whether it answers, from outside, so it says nothing is wrong. Seeing an alert arrive now and then is the only check.
 - **Logs that stop arriving:** the Critical rules then say nothing (the rule for that is paused until after the move).
 - **One person.** If they do not acknowledge, nobody else is rung.
 - **One false ring to expect:** the watcher rings if its own server cannot reach the alert server for about 15 minutes, though both are fine.
