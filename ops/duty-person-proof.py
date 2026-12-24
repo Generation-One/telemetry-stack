@@ -645,13 +645,21 @@ def bad_name(v, base, results):
     text = '\n'.join(l for l in text.splitlines() if 'container_name:' not in l) + '\n'
     H.write(work + '/docker-compose.yml', text)
     args = H.DOCKER + ['compose', '-p', TAG + '-badname', '--project-directory', work, '-f', work + '/docker-compose.yml', '--env-file', work + '/proof.env']
-    bad = []
+    bad, first = [], ''
+
+    def container():
+        return subprocess.run(args + ['ps', '-a', '-q', 'grafana'], capture_output=True, text=True, env=clean_env()).stdout.strip()
+
     try:
         for line, must_work in ((CONTACTS_LINE, True), ('DUTY_PERSON_CONTACTS=./grafana/duty-person/no-such-file.yaml\n', False)):
             H.write(work + '/proof.env', line)
             p = subprocess.run(args + ['create', '--force-recreate', 'grafana'], capture_output=True, text=True, env=clean_env())
             if must_work and p.returncode: bad.append('compose refused the real file: ' + p.stderr[-400:])
             if not must_work and not p.returncode: bad.append('compose accepted a contacts file that is not there')
+            if must_work:
+                first = container()
+            elif not first or container() != first:
+                bad.append('the refused run did not leave the container that was there')
     finally:
         subprocess.run(args + ['down', '-v'], capture_output=True, env=clean_env())
     results[v] = (bad, [])
