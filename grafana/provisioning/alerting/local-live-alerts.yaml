@@ -172,6 +172,30 @@ contactPoints:
           url: $__file{/etc/grafana/provisioning/secrets/local-live-alerts-webhook-url}
           httpMethod: POST
 
+  # A PERSON AS SECOND RECEIVER (T-1224; README, "A person as second receiver"). Which alert goes to which of the two is in
+  # the policy below: "wake" rings through the phone's quiet hours, "quiet" does not. What is written HERE is only a
+  # stand-in: it goes to alert-sink, which logs one line. It is in this file, beside the routes that name it, so that
+  # copying this file alone to the server can never stop Grafana. The person's own way (grafana/duty-person/pushover.yaml)
+  # ADDS a second entry under each name when the server's .env says so.
+  - orgId: 1
+    name: local-duty-person-wake
+    receivers:
+      - uid: local-duty-person-wake
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: http://alert-sink:8080/cgi-bin/duty-person
+          httpMethod: POST
+  - orgId: 1
+    name: local-duty-person-quiet
+    receivers:
+      - uid: local-duty-person-quiet
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: http://alert-sink:8080/cgi-bin/duty-person
+          httpMethod: POST
+
 policies:
   - orgId: 1
     # The top route is our own alert chat (T-1223): with mail switched on, a rule that matches no route below (one made
@@ -179,7 +203,7 @@ policies:
     receiver: local-platform-lead
     group_by: ['grafana_folder', 'alertname']
     routes:
-      # A PERSON AS SECOND RECEIVER (T-1224; contact points in local-duty-person.yaml). "continue: true", so the chat
+      # A PERSON AS SECOND RECEIVER (T-1224; contact points above). "continue: true", so the chat
       # routes below still take the same alert. THIS ROUTE MAY ONLY MATCH team=local-platform: an alert that matched
       # only here would no longer fall to the top route, so our chat would lose it.
       # Test servers (env=test) and the demo fleet never reach the person.

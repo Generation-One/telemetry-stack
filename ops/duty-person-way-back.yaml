@@ -4,6 +4,10 @@
 apiVersion: 1
 deleteContactPoints:
   - orgId: 1
+    uid: local-duty-person-wake-push
+  - orgId: 1
+    uid: local-duty-person-quiet-push
+  - orgId: 1
     uid: local-duty-person-wake
   - orgId: 1
     uid: local-duty-person-quiet

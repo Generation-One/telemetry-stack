@@ -1,31 +1,11 @@
-# The second receiver of our live alerts: a PERSON, on a way that does not run through the Arc host (mai).
-# The Platform chat (contact point local-platform-lead, local-live-alerts.yaml) still gets every alert, as before.
-#
-# THIS FILE IS THE "NOT SET UP" VERSION: the person's copy only goes to alert-sink, which writes one line saying so
-# and keeps none of the alert's text ("sudo docker logs alert-sink"). It reads no secret and no setting, so Grafana
-# starts with it in any container, old or new.
-# The real version is grafana/duty-person/pushover.yaml. docker-compose.yml puts it in this file's place when the
-# server's .env names it (README, "A person as second receiver"). Keep the same two names and uids in both.
-#
-# Two entries: "wake" rings through the phone's quiet hours; "quiet" does not. Which alert gets which is in
-# local-live-alerts.yaml.
+# The person as second receiver is NOT SET UP (T-1224). docker-compose.yml puts grafana/duty-person/pushover.yaml in this
+# file's place when the server's .env says so (README, "A person as second receiver").
+# Grafana keeps a contact point after the file that made it is gone, so this file takes the person's entries out again:
+# removing the .env line and recreating Grafana switches the person off. On a server that never had them it does nothing.
+# A new way of reaching them keeps these two uids, or adds its own here.
 apiVersion: 1
-contactPoints:
+deleteContactPoints:
   - orgId: 1
-    name: local-duty-person-wake
-    receivers:
-      - uid: local-duty-person-wake
-        type: webhook
-        disableResolveMessage: false
-        settings:
-          url: http://alert-sink:8080/cgi-bin/duty-person
-          httpMethod: POST
+    uid: local-duty-person-wake-push
   - orgId: 1
-    name: local-duty-person-quiet
-    receivers:
-      - uid: local-duty-person-quiet
-        type: webhook
-        disableResolveMessage: false
-        settings:
-          url: http://alert-sink:8080/cgi-bin/duty-person
-          httpMethod: POST
+    uid: local-duty-person-quiet-push

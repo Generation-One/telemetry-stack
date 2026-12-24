@@ -2,6 +2,7 @@
 # the place of grafana/provisioning/alerting/local-duty-person.yaml when the server's .env says
 # DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml (README, "A person as second receiver").
 #
+# Each entry is ADDED to the contact point of the same name in local-live-alerts.yaml. The uids are this file's own.
 # TO CHANGE HOW THE PERSON IS REACHED, change "type" and "settings" here and keep "name" and "uid". The routes stay.
 # Two values only, whatever the way is, each from its own file on the server, never from git:
 #   DUTY_PERSON_TO       the person's own address for that way (Pushover: their user key)     secrets/duty-person-to
@@ -14,7 +15,7 @@ contactPoints:
   - orgId: 1
     name: local-duty-person-wake
     receivers:
-      - uid: local-duty-person-wake
+      - uid: local-duty-person-wake-push
         type: pushover
         disableResolveMessage: false
         settings:
@@ -32,7 +33,7 @@ contactPoints:
   - orgId: 1
     name: local-duty-person-quiet
     receivers:
-      - uid: local-duty-person-quiet
+      - uid: local-duty-person-quiet-push
         type: pushover
         disableResolveMessage: false
         settings:

@@ -14,6 +14,7 @@ how long a thing must be down is not what is proved here.
   not-set-up     no line in .env: nothing for Pushover, alert-sink logs one line without the alert's text
   files-missing  the line in .env but no files: Grafana starts, our chat is told, Pushover accepts nothing
   old-container  the new alerting files in a container made from the old docker-compose.yml: Grafana starts
+  one-file       ONLY the new local-live-alerts.yaml over the earlier files, old container: Grafana starts
   blind          Prometheus never readable: the person is rung, with no address
   lost-probes    all healthy, then Prometheus stops: one ring for each server on the list and one quiet message
   switch-on      on one database: not set up, then set up, then taken out again, as the README's roll-out does it
@@ -194,6 +195,8 @@ def off_not_set(f):
     cut(f, COMPOSE, 'export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"',
         'export DUTY_PERSON_TO DUTY_PERSON_SENDER')
 def off_sink(f): cut(f, SINK, 'head -c "${CONTENT_LENGTH:-0}" >/dev/null', 'head -c "${CONTENT_LENGTH:-0}" >&2')
+def off_stand_in(f):
+    f[LIVE] = H.cut_block(f[LIVE], '  - orgId: 1\n    name: local-duty-person-wake\n', 'policies:\n')
 def off_way_back(f): f[WAYBACK] = f[WAYBACK].split('deleteContactPoints:')[0] if 'deleteContactPoints:' in f[WAYBACK] else H.cut(f[WAYBACK], 'deleteContactPoints:')
 
 # name: (change, settings, files, mode, words a switch-off must be red with)
@@ -203,6 +206,8 @@ VARIANTS = {
     'not-set-up':         (None,         'off',     'new',    'normal', None),
     'files-missing':      (None,         'nofiles', 'new',    'normal', None),
     'old-container':      (None,         'off',     'old',    'normal', None),
+    'one-file':           (None,         'off',     'one',    'normal', None),
+    'off-one-file':       (off_stand_in, 'off',     'one',    'normal', 'did not start'),
     'blind':              (None,         'on',      'new',    'blind',  None),
     'off-continue':       (off_continue, 'on',      'new',    'normal', 'eat-me: our chat did not hear'),
     'off-test':           (off_test,     'on',      'new',    'normal', 'test-box-down: the person'),
@@ -258,7 +263,7 @@ def prepare(v, work, settings, files_of):
     for old in ('for: 3m', 'for: 5m', 'for: 15m'):
         live = live.replace(old, 'for: 0s')
     alerting = work + '/' + ALERTING
-    if files_of == 'before':
+    if files_of in ('before', 'one'):
         rev = before_rev()
         shutil.rmtree(alerting)
         os.makedirs(alerting)
@@ -268,6 +273,8 @@ def prepare(v, work, settings, files_of):
                 for old in ('for: 3m', 'for: 5m', 'for: 15m'):
                     text = text.replace(old, 'for: 0s')
             H.write(os.path.join(work, path), text)
+        if files_of == 'one':
+            H.write(os.path.join(work, LIVE), live)
     else:
         H.write(os.path.join(work, LIVE), live)
     H.write(alerting + 'zz-proof-hand-rule.yaml', HAND_RULE)
@@ -288,7 +295,7 @@ def prepare(v, work, settings, files_of):
     H.write(work + '/alert-sink/cgi-bin/alert', read('alert-sink/www/cgi-bin/alert'))
     readable(work + '/grafana')
     readable(work + '/alert-sink')
-    return git_show(before_rev(), COMPOSE) if files_of in ('before', 'old') else files[COMPOSE]
+    return git_show(before_rev(), COMPOSE) if files_of in ('before', 'old', 'one') else files[COMPOSE]
 
 def clean_env(): return {k: os.environ[k] for k in ('PATH', 'HOME', 'DOCKER_HOST') if k in os.environ}
 
@@ -407,7 +414,15 @@ def api(v, net, path):
     return json.loads(H.http('http://%s:3000%s' % (H.ip(name_of(v, 'grafana'), net), path), headers=H.API)[1])
 
 def contact_types(v, net):
-    return {c['name']: c['type'] for c in api(v, net, '/api/v1/provisioning/contact-points') if c['name'].startswith('local-duty-person')}
+    """{contact point name: sorted types of its entries} for the person's two."""
+    out = {}
+    for c in api(v, net, '/api/v1/provisioning/contact-points'):
+        if c['name'].startswith('local-duty-person'):
+            out.setdefault(c['name'], []).append(c['type'])
+    return {name: sorted(types) for name, types in out.items()}
+
+def only(types, *wanted):
+    return len(types) == 2 and all(t == sorted(wanted) for t in types.values())
 
 def rule_names(v, net):
     return [r['name'] for g in api(v, net, '/api/prometheus/grafana/api/v1/rules')['data']['groups'] for r in g['rules']]
@@ -553,11 +568,11 @@ def phases(v, base, net, results):
         if mode == 'switch':
             make('off', 'new')
             time.sleep(150)
-            if set(contact_types(v, net).values()) != {'webhook'}: bad.append('not set up: the contact points are %s' % contact_types(v, net))
+            if not only(contact_types(v, net), 'webhook'): bad.append('not set up: the contact points are %s' % contact_types(v, net))
             if not heard(chat(work), NA, EAT): bad.append('not set up: our chat did not hear of it')
             if received(work, 'person'): bad.append('not set up: something reached Pushover')
             make('on', 'new')
-            if set(contact_types(v, net).values()) != {'pushover'}: bad.append('set up: the contact points are %s' % contact_types(v, net))
+            if not only(contact_types(v, net), 'pushover', 'webhook'): bad.append('set up: the contact points are %s' % contact_types(v, net))
             H.write(base + '/metrics/metrics', metrics({'eat-me', 'sign-in-fleet'}))
             time.sleep(200)
             address = PROBES['sign-in-fleet'][1]
@@ -565,11 +580,11 @@ def phases(v, base, net, results):
                 bad.append('set up: a new outage did not ring the person')
             if not heard(chat(work), NA, address): bad.append('set up: our chat did not hear of it')
             make('off', 'new')
-            if set(contact_types(v, net).values()) != {'webhook'}: bad.append('taken out: the contact points are %s' % contact_types(v, net))
+            if not only(contact_types(v, net), 'webhook'): bad.append('taken out: the contact points are %s' % contact_types(v, net))
         else:
             make('on', 'new')
             time.sleep(20)
-            if set(contact_types(v, net).values()) != {'pushover'} or len(contact_types(v, net)) != 2:
+            if not only(contact_types(v, net), 'pushover', 'webhook'):
                 bad.append('nothing to take back: %s' % contact_types(v, net))
             make('off', 'back')
             time.sleep(20)
@@ -597,7 +612,7 @@ def lost_probes(v, base, net, results):
         return
     print(v, ': all healthy, waiting 150 s')
     time.sleep(150)
-    if received(work, 'person') or chat(work):
+    if received(work, 'person') or [a for a in chat(work) if a['labels'].get('alertname') != HAND]:
         bad.append('something was sent while everything was healthy')
     H.d('stop', TAG + '-prometheus')
     print(v, ': Prometheus stopped, waiting 300 s')

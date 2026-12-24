@@ -410,7 +410,8 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | Our Pushover application token | `duty-person-sender` | `duty-person-sender` |
 | The switch, last | `.env`: `DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml` | none: two files with something in them are the switch |
 
-- **Without the `.env` line** the person's copy of each alert goes to `alert-sink`, which logs one line and keeps none of the text (`local-duty-person.yaml`). Grafana's log says `duty person: OFF`.
+- **Without the `.env` line** the person's copy of each alert goes only to `alert-sink`, which logs one line and keeps none of the text. Grafana's log says `duty person: OFF`. With the line, Pushover is added beside that stand-in.
+- **The stand-in contact points are in `local-live-alerts.yaml`,** with the routes that name them, so copying that file alone cannot stop Grafana. `local-duty-person.yaml` only takes the person's entries out when they are not set up.
 - **With the line but a file missing or blank,** Grafana starts and our chat is told as before; the log says `duty person: NOT REACHED`, and Pushover refuses each try (it still receives the alert's title and text).
 - **A name in `.env` with no file behind it** makes `docker compose up` refuse; the running container stays.
 - What leaves the server: the alert's name, the address probed, or the service, tenant and alert code; a link to the alert rule. No log line, no order number, no customer detail.
@@ -418,7 +419,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 ### Roll-out, in this order
 
 1. **A yes for Pushover** (a new outside company that gets alert text), a person, and a Pushover application of ours (free; the person pays for their app once).
-2. On the alert server copy `docker-compose.yml`, `grafana/provisioning/alerting/`, `grafana/duty-person/` and `alert-sink/www/cgi-bin/duty-person` (executable), then `sudo docker compose up -d --no-deps grafana`. The log says `duty person: OFF` and everything else is as before. This can be done at once.
+2. On the alert server copy `docker-compose.yml`, the whole of `grafana/provisioning/alerting/`, `grafana/duty-person/` and `alert-sink/www/cgi-bin/duty-person` (executable), then `sudo docker compose up -d --no-deps grafana`. The log says `duty person: OFF` and everything else is as before. This can be done at once.
 3. Put the two files on the alert server, add the `.env` line, run the same command, and check the log says `duty person: ON`.
 4. On the watcher's server run `sudo bash install.sh` in `watch-observability/` (it makes the two files, empty), then write the two values into them. No restart.
 5. **Switch the person on after the move, not before:** the move takes servers on the ringing list down on purpose.
@@ -450,7 +451,7 @@ For Grafana's alerts: write `grafana/duty-person/<way>.yaml` with the same two c
 ### Way back
 
 - **The person only:** take the line out of `.env`, `sudo docker compose up -d --no-deps grafana`; empty (do not delete) the two files on the watcher's server.
-- **All of it:** Grafana keeps a provisioned contact point after its file is gone. Put the earlier `docker-compose.yml` **and** `local-live-alerts.yaml` back, delete `local-duty-person.yaml`, copy `ops/duty-person-way-back.yaml` into `grafana/provisioning/alerting/`, run `sudo docker compose up -d --no-deps --force-recreate grafana`, check Grafana is up, then delete that copy. Going back on the courier or held-order alerts too: do this first.
+- **All of it** (never delete `local-duty-person.yaml` under the new `docker-compose.yml`: the container then cannot start)**:** Grafana keeps a provisioned contact point after its file is gone. Put the earlier `docker-compose.yml` **and** `local-live-alerts.yaml` back, delete `local-duty-person.yaml`, copy `ops/duty-person-way-back.yaml` into `grafana/provisioning/alerting/`, run `sudo docker compose up -d --no-deps --force-recreate grafana`, check Grafana is up, then delete that copy. Going back on the courier or held-order alerts too: do this first.
 
 ### Proof
 
