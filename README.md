@@ -392,7 +392,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | Alert | The person | Why |
 |---|---|---|
 | "Not answering": Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet, the move-day test address | **rings** through quiet hours, every minute until acknowledged (Pushover stops after 50 minutes); again every 2 hours while it lasts | without it an order cannot be placed, paid for, cooked or delivered |
-| Grafana cannot read its own probe results for 3 minutes: every address it knows goes to "not answering" at once | **rings** once for each server on the list, and one message names the rest | nothing is being watched |
+| Grafana cannot read its own probe results for 3 minutes: every address it knows goes to "not answering" at once | **rings** once for each server on the list, and one ordinary message lists the other addresses (the phone cuts a message at 1,024 characters) | nothing is being watched |
 | The alert server itself down (sent by the watcher, not by Grafana) | **rings** | no other alert can be sent |
 | Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message as each starts or ends (those of one rule together, at most one every 5 minutes), and once a day while it lasts | can wait; an order with no courier already goes to the fleet's duty person |
 | Test servers (`env=test`) and the demo fleet | nothing | |
