@@ -172,6 +172,20 @@ contactPoints:
           url: $__file{/etc/grafana/provisioning/secrets/local-live-alerts-webhook-url}
           httpMethod: POST
 
+  # THE RESTAURANT PERSON (T-1224; README, "An order the restaurant did not accept"): whoever answers restaurants while Eat Me
+  # is open. What is written HERE is only a stand-in: it goes to alert-sink, which logs one line and keeps no text. It is in
+  # this file, beside the route that names it, so that copying this file alone can never stop Grafana. Their own way
+  # (grafana/restaurant-person/pushover.yaml) ADDS a second entry under this name when the server's .env says so.
+  - orgId: 1
+    name: restaurant-person
+    receivers:
+      - uid: restaurant-person
+        type: webhook
+        disableResolveMessage: true
+        settings:
+          url: http://alert-sink:8080/cgi-bin/restaurant-person
+          httpMethod: POST
+
 policies:
   - orgId: 1
     # The top route is our own alert chat (T-1223): with mail switched on, a rule that matches no route below (one made
@@ -202,6 +216,30 @@ policies:
         group_wait: 30s
         group_interval: 5m
         repeat_interval: 30m
+      # Orders the restaurant did not accept (T-1224, rule in local-restaurant-order-alerts.yaml). Its own team label, so no
+      # other route catches it. ONE MESSAGE PER ORDER: each line has its own "cancelled_at", and each value is its own group,
+      # so a second order is sent while the first alert is still open. Keep "cancelled_at" in both group_by lists.
+      # BOTH ROUTES NAME WHOM THEY SERVE. Anything else with this team label (another restaurant, or the rule itself failing,
+      # which has no tenant) matches neither and falls to the top route: our own alert chat, never the restaurant person.
+      # a. Test servers: our own alert chat, marked TEST (how it is seen arriving on dev1).
+      - receiver: local-platform-lead
+        object_matchers:
+          - ['team', '=', 'restaurant-orders']
+          - ['env', '=', 'test']
+        group_by: ['alertname', 'cancelled_at']
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 24h
+      # b. Eat Me, by name: the restaurant person, once per order. repeat_interval stays longer than the rule's 10 minute
+      # window, so one order is never sent twice; no "resolved" message (the contact point switches it off).
+      - receiver: restaurant-person
+        object_matchers:
+          - ['team', '=', 'restaurant-orders']
+          - ['service_tenant_name', '=', 'eatme']
+        group_by: ['alertname', 'cancelled_at']
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 4h
       # Held orders (T-1223, rules in local-held-order-alerts.yaml). Our alert chat hears of the same line through the
       # 77xx Critical rule (team=local-platform, below), so these routes carry only the fleet's email.
       # 1. The held-order rule itself failing (no order_id label): our chat, never the fleet.

@@ -1,0 +1,34 @@
+# The restaurant person, reached by Pushover (T-1224; README, "An order the restaurant did not accept"). NOT loaded from this
+# folder: docker-compose.yml puts it in the place of grafana/provisioning/alerting/local-restaurant-person.yaml when the
+# server's .env says RESTAURANT_PERSON_CONTACTS=./grafana/restaurant-person/pushover.yaml.
+#
+# This entry is ADDED to the contact point "restaurant-person" in local-live-alerts.yaml (the stand-in there stays). Its uid
+# is this file's own. TO CHANGE HOW THE PERSON IS REACHED (Frank, Mon 28 Dec), write grafana/restaurant-person/<way>.yaml
+# with the same "name" and "uid", another "type" and "settings", and name it in .env. The rule and the routes stay.
+# Two values, each from a file on the server, never from git:
+#   RESTAURANT_PERSON_TO   the person's own Pushover user key       secrets/restaurant-person-to
+#   DUTY_PERSON_SENDER     our Pushover application token, shared   secrets/duty-person-sender
+# The container's start puts "not-set" where a file is missing, so Grafana starts either way.
+# NO "$" anywhere else in the settings: Grafana would read it as a variable.
+# The text names the restaurant only: no order number (the log hides it), no customer detail.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: restaurant-person
+    receivers:
+      - uid: restaurant-person-push
+        type: pushover
+        # No "it is over" message: the alert ends when the line leaves the window, not when the kitchen is back.
+        disableResolveMessage: true
+        settings:
+          userKey: '$__env{RESTAURANT_PERSON_TO}'
+          apiToken: '$__env{DUTY_PERSON_SENDER}'
+          priority: '2'       # rings through quiet hours, again and again until the person taps "acknowledge"
+          retry: '60'
+          expire: '1800'
+          uploadImage: false
+          title: 'Local: Eat Me did not accept an order'
+          message: |-
+            Eat Me didn't accept an order and it was cancelled. Ring them now: is the kitchen tablet signed in?
+            Open Orders on the kitchen screen: the newest one marked Cancelled is it.
+            The customer is refunded by itself. A second message means a second order.
