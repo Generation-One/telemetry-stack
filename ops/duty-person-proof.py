@@ -10,6 +10,7 @@ how long a probe must be down is set to 0s, so that nobody waits 15 minutes.
 
   before          the files as they were before this change: what our chat got then
   person-on       set up, hours not set: who is rung and for what; our chat gets everything as before
+  coop-only       only the delivery co-op is not answering: rung
   quiet           lines that must ring nobody: test server, demo fleet, payout, 4 Stripe failures, one record line,
                   the text threshold, yesterday's cap
   closed          hours set, Eat Me closed now: only a paid order and the test address ring; chat hears everything
@@ -83,7 +84,7 @@ PROBES = {
     'sign-in-kitchen':  ('local-probes', 'https://apt2.the-local.one/debug/ready', 'apt2', 'front-door', NA, 'down'),
     'sign-in-fleet':    ('local-probes', 'https://fogbox-cmt.generation.one/debug/healthz', 'cmt', 'front-door', NA, 'down'),
     'test-address':     ('local-probes', TEST_ADDRESS, 'observability', 'TEST', NA, 'test'),
-    'delivery-coop':    ('local-probes', 'https://dsp-mt.generation.one/api/discovery/staleness', 'srv2', 'dsp-coop', NA, None),
+    'delivery-coop':    ('local-probes', 'https://dsp-mt.generation.one/api/discovery/staleness', 'srv2', 'dsp-coop', NA, 'down'),
     'search':           ('local-probes', 'https://search.the-local.one/health/ready', 'srv2', 'search', NA, None),
     'link-server':      ('local-probes', 'https://r-api.the-local.one/.well-known/apple-app-site-association', 'srv2', 'link-server', NA, None),
     'sign-in-coop':     ('local-probes', 'https://srv2.generation.one/debug/ready', 'srv2', 'front-door', NA, None),
@@ -145,6 +146,7 @@ ALL_DOWN = set(PROBES)
 SCENARIOS = {
     'all':        (ALL_DOWN, 'all', {'down', 'unhealthy', 'test', 'paid', 'stripe', 'record', 'prices', 'signup'}),
     'quiet':      (set(), 'quiet', set()),
+    'coop-only':  ({'delivery-coop'}, 'none', {'down'}),
     'closed':     (ALL_DOWN, 'all', {'paid', 'test'}),
     'opening':    ({'eat-me'}, 'none', {'down'}),
     'timing':     ({'eat-me', 'eat-me-says'}, 'timing', {'down', 'unhealthy', 'prices'}),
@@ -245,6 +247,7 @@ def off_cap_text(f): in_rule(f, 'local-person-sms-cap', '|= `daily hard cap reac
 def off_blind(f): in_rule(f, 'local-person-blind', 'execErrState: Alerting', 'execErrState: KeepLast')
 def off_blind_muted(f): in_rule(f, 'local-person-blind', '          mute_time_intervals: [eat-me-closed]\n')
 def off_for_blind(f): in_rule(f, 'local-person-blind', 'for: 15m', 'for: 3m')
+def off_delivery_coop(f): in_rule(f, 'local-person-ordering-down', r'|dsp-mt\.generation\.one')
 def off_mount(f): f[COMPOSE] = H.cut_block(f[COMPOSE], '      - type: bind\n        source: ${DUTY_PERSON_CONTACTS', '      # Eat Me\'s opening hours')
 def off_not_set(f):
     cut(f, COMPOSE, 'export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"',
@@ -264,6 +267,8 @@ VARIANTS = {
     'off-not-set':         (off_not_set,       'nofiles', 'new',    'all',        'did not start: user key not found'),
     'off-sink':            (off_sink,          'off',     'new',    'all',        "alert text in alert-sink's log"),
     'off-readback':        (off_readback,      'on',      'new',    'all',        'the read-back passed without opening hours'),
+    'coop-only':           (None,              'on',      'new',    'coop-only',  None),
+    'off-delivery-coop':   (off_delivery_coop, 'on',      'new',    'coop-only',  'delivery-coop: down on its own, and nobody was rung'),
     'quiet':               (None,              'on',      'new',    'quiet',      None),
     'off-money-env':       (off_money_env,     'on',      'new',    'quiet',      "rung for ['paid']"),
     'off-money-demo':      (off_money_demo,    'on',      'new',    'quiet',      "rung for ['paid']"),
@@ -307,7 +312,7 @@ VARIANTS = {
     'off-install-both':    (('duty-person-to ] && [ -s', 'duty-person-to ] || [ -s'), None, 'new', 'install', 'one file: the unit already asks'),
 }
 # run one at a time, or with their own waits
-NORMAL = ('all', 'quiet', 'closed', 'blind-lost', 'blind-gone', 'blind-closed')
+NORMAL = ('all', 'coop-only', 'quiet', 'closed', 'blind-lost', 'blind-gone', 'blind-closed')
 
 # ---------------------------------------------------------------- files
 def read(path):
@@ -666,6 +671,8 @@ def judge(v, work, net, up):
     if settings == 'on' and files_of == 'new':
         bad += who_rang(got, wanted) + phone_faults(work, got)
         if scenario == 'all': bad += address_faults(got, down)
+        if scenario == 'coop-only' and not any(PROBES['delivery-coop'][1] in m.get('message', '') for m in got.get('down', [])):
+            bad.append('delivery-coop: down on its own, and nobody was rung')
     elif settings == 'nofiles':
         messages = received(work, 'person')
         if not messages: bad.append('nothing was even tried on the phone')

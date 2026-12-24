@@ -393,7 +393,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 
 | What | Rings | How soon | Again |
 |---|---|---|---|
-| **Ordering or delivery down:** "not answering" for Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet | while open | 15 minutes | every 2 hours |
+| **Ordering or delivery down:** "not answering" for Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the delivery co-op (without it a courier's phone stops hearing of offers within an hour), the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet | while open | 15 minutes | every 2 hours |
 | Eat Me's server or the delivery company says **Unhealthy** (never Degraded) | while open | 15 minutes | every 2 hours |
 | The alert server **cannot check** those (its prober or Prometheus is gone) | while open | 15 minutes | every 2 hours |
 | The **alert server is down** (sent by the watcher on its own server) | while open | 15 to 20 minutes | every 2 hours |

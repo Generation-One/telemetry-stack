@@ -23,7 +23,7 @@ phone=$(docker exec "$G" grep -c '^ *type: pushover$' /etc/grafana/provisioning/
 if [ "${phone:-0}" -ge 1 ]; then echo "ok: the phone entry is in place"; else no "the phone entry (DUTY_PERSON_CONTACTS in .env)"; fi
 # A rule that looks at something nobody watches never rings, and says nothing. Ask Prometheus and Loki from inside Grafana.
 ask() { docker exec "$G" curl -sS -m 20 -G "$1" --data-urlencode "query=$2"; }
-hosts=${RING_HOSTS:-"local.eatmeimfamous.com/merchant/api local.eatmeimfamous.com/merchant/kitchen fleet.the-local.one merchant-mt.generation.one noc.generation.one osrm.mt.generation.one apt2.the-local.one/debug fogbox-cmt.generation.one/debug"}
+hosts=${RING_HOSTS:-"local.eatmeimfamous.com/merchant/api local.eatmeimfamous.com/merchant/kitchen fleet.the-local.one merchant-mt.generation.one dsp-mt.generation.one noc.generation.one osrm.mt.generation.one apt2.the-local.one/debug fogbox-cmt.generation.one/debug"}
 watched=$(ask http://prometheus:9090/api/v1/query 'up{job="local-probes"} == 1') || watched=""
 for h in $hosts; do
   case "$watched" in *"//$h"*) ;; *) no "not watched, so never rung: $h (prometheus.yml, job local-probes)";; esac
