@@ -47,57 +47,37 @@ scrape_configs:
       - labels: { module: http_2xx, box: srv2, kind: link-server }
         targets: [https://r-api.the-local.one/.well-known/apple-app-site-association]
 
-      # srv2's shared services (2.x: no /health/ready yet; switch to it when 3.x is live).
-      - labels: { module: http_2xx, box: srv2, kind: noc }
-        targets: [https://noc.generation.one/openapi/schema.json]
-      - labels: { module: http_2xx, box: srv2, kind: search }
-        targets: [https://search.the-local.one/openapi/schema.json]
+      # srv2's shared services. /health/ready asks the service's own database (503 when it fails). Search's says nothing about
+      # its search engine (Meilisearch). The co-ops' staleness route reads their database each time.
+      - labels: { module: health_ready, box: srv2, kind: noc }
+        targets: [https://noc.generation.one/health/ready]
+      - labels: { module: health_ready, box: srv2, kind: search }
+        targets: [https://search.the-local.one/health/ready]
       - labels: { module: http_2xx, box: srv2, kind: dsp-coop }
         targets: [https://dsp-mt.generation.one/api/discovery/staleness]
       - labels: { module: http_2xx, box: srv2, kind: merchant-coop }
         targets: [https://merchant-mt.generation.one/api/discovery/staleness]
 
-      # DSPs.
+      # The delivery company (localcoop): the only live DSP after the move.
       - labels: { module: health_status, box: cmt, kind: dsp }
-        targets:
-          - https://cmt.generation.one/api/health/status
-          - https://stl.the-local.one/api/health/status
-      - labels: { module: health_status, box: afl, kind: dsp }
-        targets:
-          - https://afl.the-local.one/api/health/status
-      - labels: { module: health_status, box: apt2, kind: dsp }
-        targets:
-          - https://chinatown.apt2.the-local.one/dsp/api/health/status
-          - https://foodcoop.apt2.the-local.one/dsp/api/health/status
+        targets: [https://fleet.the-local.one/api/health/status]
 
-      # Merchant Hubs, one per restaurant.
+      # Merchant Hubs: only the ones somebody can order from. The other 19 carried Hubs are empty on purpose (no co-op, no
+      # delivery company) and are not watched. THE DAY A RESTAURANT JOINS, its Hub goes in here and into local-health below.
       - labels: { module: health_status, box: apt2, kind: merchant-hub }
-        targets:
-          - https://chinatown.apt2.the-local.one/merchant/api/health/status
-          - https://crazychicken.apt2.the-local.one/merchant/api/health/status
-          - https://dbox.apt2.the-local.one/merchant/api/health/status
-          - https://local.eatmeimfamous.com/merchant/api/health/status
-          - https://foodcoop.apt2.the-local.one/merchant/api/health/status
-          - https://hbbs.apt2.the-local.one/merchant/api/health/status
-          - https://tastytrailer.apt2.the-local.one/merchant/api/health/status
+        targets: [https://local.eatmeimfamous.com/merchant/api/health/status]
+      # Eat Me's kitchen screen: its own container, and without it nobody there sees an order. Its server gives the same page for
+      # any path, so this says the screen can be opened, not that somebody is signed in.
+      - labels: { module: http_2xx, box: apt2, kind: kitchen-screen }
+        targets: [https://local.eatmeimfamous.com/merchant/kitchen/]
+      # The store reviewers' Hub. FILL IN its name before this file is used: blackbox/test/check-targets.py fails until then.
       - labels: { module: health_status, box: apt3, kind: merchant-hub }
-        targets:
-          - https://alaturca.apt3.the-local.one/merchant/api/health/status
-          - https://bbowl.apt3.the-local.one/merchant/api/health/status
-          - https://boxd.apt3.the-local.one/merchant/api/health/status
-          - https://cfc.apt3.the-local.one/merchant/api/health/status
-          - https://opamfusion.apt3.the-local.one/merchant/api/health/status
-          - https://opatogo.apt3.the-local.one/merchant/api/health/status
-          - https://tikka.apt3.the-local.one/merchant/api/health/status
-      - labels: { module: health_status, box: apt4, kind: merchant-hub }
-        targets:
-          - https://downtown.apt4.the-local.one/merchant/api/health/status
-          - https://harmony.apt4.the-local.one/merchant/api/health/status
-          - https://hickoryjoe.apt4.the-local.one/merchant/api/health/status
-          - https://palino.apt4.the-local.one/merchant/api/health/status
-          - https://panku.apt4.the-local.one/merchant/api/health/status
-          - https://rhs.apt4.the-local.one/merchant/api/health/status
-          - https://rjb.apt4.the-local.one/merchant/api/health/status
+        targets: [https://FILL-IN.apt3.the-local.one/merchant/api/health/status]
+
+      # The TEST address: a small file on this stack's own alert-sink. Moving it aside makes this probe fail, so an alert can be
+      # seen arriving without stopping any service (README, "Prove that an alert arrives").
+      - labels: { module: http_2xx, box: observability, kind: TEST }
+        targets: ['http://alert-sink:8080/test-ok']
     relabel_configs:
       # Front doors carry no box label above: take it from the host name.
       - source_labels: [box, __address__]
@@ -113,74 +93,26 @@ scrape_configs:
       - target_label: __address__
         replacement: blackbox-exporter:9115
 
-  # Alerts that READ health (T-1211 step 2, 11 Dec 2026). Same targets as local-probes above, but each is probed
-  # by a module that fails when overallStatus is Unhealthy (blackbox/blackbox.yml, tests in blackbox/test/).
-  # Grafana rule local-service-unhealthy fires after 15 minutes (a slow start or a co-op briefly offline must not
-  # wake anyone), with severity=warning. SILENCES are listed per target group, by check name and reason code,
-  # dated 11 Dec 2026 (Plan Owner, 11:37): each is a fact about a live restaurant, not about alerting, and the
-  # Merchant lead says when one comes off. Any other Unhealthy required check on the same target still alerts.
+  # Alerts that READ health (T-1211 step 2, 11 Dec 2026; this list T-1224, for the servers after the live move). Each server
+  # here is also in local-probes above, but is probed by a module that reads what it says about itself (blackbox/blackbox.yml,
+  # tests in blackbox/test/). Grafana rule local-service-unhealthy fires after 15 minutes (a slow start or a co-op briefly
+  # offline must not wake anyone), with severity=warning.
   - job_name: 'local-health'
     scrape_interval: 60s
     scrape_timeout: 15s
     metrics_path: /probe
     static_configs:
-      # Hubs with no silence needed: they use the strict module.
-      - labels: { module: health_strict, box: apt2, kind: merchant-hub }
-        targets:
-          - https://crazychicken.apt2.the-local.one/merchant/api/health/status
-          - https://dbox.apt2.the-local.one/merchant/api/health/status
-          - https://local.eatmeimfamous.com/merchant/api/health/status
-          - https://foodcoop.apt2.the-local.one/merchant/api/health/status
-          - https://tastytrailer.apt2.the-local.one/merchant/api/health/status
-      - labels: { module: health_strict, box: apt3, kind: merchant-hub }
-        targets:
-          - https://cfc.apt3.the-local.one/merchant/api/health/status
-          - https://opatogo.apt3.the-local.one/merchant/api/health/status
-      - labels: { module: health_strict, box: apt4, kind: merchant-hub }
-        targets:
-          - https://rjb.apt4.the-local.one/merchant/api/health/status
-
-      # DSPs: nothing is silenced (cmt, stl, afl read Degraded today, which never fires).
+      # Eat Me takes orders: Degraded alerts too, because that is all its Hub says when it has lost its co-op or is refused by
+      # its delivery company. Every restaurant that joins goes here.
+      - labels: { module: health_trading, box: apt2, kind: merchant-hub }
+        targets: [https://local.eatmeimfamous.com/merchant/api/health/status]
+      # localcoop: Unhealthy only. It reads Degraded from 18 hours after its co-op entry was last saved or synced, with nothing
+      # wrong. So nothing here tells you when it has really lost its co-op.
       - labels: { module: health_strict, box: cmt, kind: dsp }
-        targets:
-          - https://cmt.generation.one/api/health/status
-          - https://stl.the-local.one/api/health/status
-      - labels: { module: health_strict, box: afl, kind: dsp }
-        targets:
-          - https://afl.the-local.one/api/health/status
-
-      # SILENCED 11 Dec 2026: DSP_AUTH_CHECK / DSP_NONE_CONFIGURED ("No DSP entries configured") on 11 Hubs.
-      - labels: { module: health_hub_dsp_none, box: apt2, kind: merchant-hub }
-        targets:
-          - https://chinatown.apt2.the-local.one/merchant/api/health/status
-          - https://hbbs.apt2.the-local.one/merchant/api/health/status
-      - labels: { module: health_hub_dsp_none, box: apt3, kind: merchant-hub }
-        targets:
-          - https://alaturca.apt3.the-local.one/merchant/api/health/status
-          - https://bbowl.apt3.the-local.one/merchant/api/health/status
-          - https://boxd.apt3.the-local.one/merchant/api/health/status
-          - https://tikka.apt3.the-local.one/merchant/api/health/status
-      - labels: { module: health_hub_dsp_none, box: apt4, kind: merchant-hub }
-        targets:
-          - https://downtown.apt4.the-local.one/merchant/api/health/status
-          - https://harmony.apt4.the-local.one/merchant/api/health/status
-          - https://hickoryjoe.apt4.the-local.one/merchant/api/health/status
-          - https://palino.apt4.the-local.one/merchant/api/health/status
-          - https://panku.apt4.the-local.one/merchant/api/health/status
-
-      # SILENCED 11 Dec 2026: the above, and COOP_SUBSCRIBED / COOP_NONE_ACTIVE ("No active merchant coop subscriptions"), on these two Hubs only.
-      - labels: { module: health_hub_dsp_none_coop_none, box: apt3, kind: merchant-hub }
-        targets:
-          - https://opamfusion.apt3.the-local.one/merchant/api/health/status
-      - labels: { module: health_hub_dsp_none_coop_none, box: apt4, kind: merchant-hub }
-        targets:
-          - https://rhs.apt4.the-local.one/merchant/api/health/status
-
-      # SILENCED 11 Dec 2026: COOP_SUBSCRIBED / COOP_NONE_CONFIGURED and CUSTOMER_ENABLED / CUSTOMER_NONE_ENABLED on these two DSPs only.
-      - labels: { module: health_dsp_empty, box: apt2, kind: dsp }
-        targets:
-          - https://chinatown.apt2.the-local.one/dsp/api/health/status
-          - https://foodcoop.apt2.the-local.one/dsp/api/health/status
+        targets: [https://fleet.the-local.one/api/health/status]
+      # SILENCED 24 Dec 2026: DSP_AUTH_CHECK. The store reviewers' Hub is take-away only. FILL IN its name, as above.
+      - labels: { module: health_hub_no_dsp, box: apt3, kind: merchant-hub }
+        targets: [https://FILL-IN.apt3.the-local.one/merchant/api/health/status]
     relabel_configs: &health_relabel
       - source_labels: [__address__]
         target_label: __param_target
@@ -208,8 +140,6 @@ scrape_configs:
         targets: [https://fogbox-dev1.generation.one/merchant-coop/health/ready]
       - labels: { module: health_ready, box: dev1, kind: dsp-coop, env: test }
         targets: [https://fogbox-dev1.generation.one/dsp-coop/health/ready]
-      # dev1's Search runs 3.0.0-dev.4, which has /health/ready. The live Search on srv2 is 2.x and stays on
-      # /openapi/schema.json in job local-probes above until a 3.x Search is live there.
       - labels: { module: health_ready, box: dev1, kind: search, env: test }
         targets: [https://red.search.the-local.one/health/ready]
       # DSPs and Hubs: answering (any 200 with an overallStatus) here; their health is read by dev1-health below.
