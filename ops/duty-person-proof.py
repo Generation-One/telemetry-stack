@@ -211,7 +211,7 @@ VARIANTS = {
     'files-missing':      (None,         'nofiles', 'new',    'normal', None),
     'old-container':      (None,         'off',     'old',    'normal', None),
     'one-file':           (None,         'off',     'one',    'normal', None),
-    'off-one-file':       (off_stand_in, 'off',     'one',    'normal', 'did not start: a route names a missing contact point'),
+    'off-one-file':       (off_stand_in, 'off',     'one',    'normal', 'did not start: the routes are refused'),
     'blind':              (None,         'on',      'new',    'blind',  None),
     'off-continue':       (off_continue, 'on',      'new',    'normal', 'eat-me: rang the person, but our chat did not hear'),
     'off-test':           (off_test,     'on',      'new',    'normal', 'test-box-down: the person got priority [0], wanted nothing'),
@@ -456,7 +456,8 @@ def judge(v, work, net, up):
         log = said(name_of(v, 'grafana'))
         why = 'another reason'
         if 'user key not found' in log: why = 'user key not found'
-        elif any('local-duty-person' in l and 'does not exist' in l for l in log.splitlines()): why = 'a route names a missing contact point'
+        # Grafana's log does not name the missing contact point: the same routes load in "one-file", so this is what differs.
+        elif 'alerting.notifications.routes.invalidFormat' in log: why = 'the routes are refused'
         return ['grafana did not start: %s: %s' % (why, log[-900:])], []
     bad, table = [], []
     rules = rule_names(v, net)
