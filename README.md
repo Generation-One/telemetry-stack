@@ -381,6 +381,80 @@ Grafana keeps a provisioned rule and contact point after their file is gone. Put
 
 `python3 ops/courier-alert-email-proof.py` (same needs as the held-order proof; about 35 minutes) starts throwaway Grafana 12.3.0, Loki, a mail catcher and a chat receiver with no route out, pushes made-up lines and prints who got what. It also shows the person being reached another way after only the contact point changed.
 
+## A person as second receiver of our own alerts (Local)
+
+Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one place, the Platform lead's chat, on the Arc host: with that host down, nobody heard. Each live alert now also goes to **one person**, on a way that does not touch that host: from the alert server (and from the watcher's server) to their phone, by Pushover. The chat still gets everything, as before.
+
+**Nothing is sent to anyone until the server says so** ("Settings" below).
+
+### What rings them, and what does not
+
+| Alert | The person | Why |
+|---|---|---|
+| "Not answering": Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet, the move-day test address | **rings** through quiet hours until acknowledged; again every 2 hours while it lasts | without it an order cannot be placed, paid for, cooked or delivered |
+| "Not answering" with no address (the alert server cannot read its own probes) | **rings** | nothing is being watched |
+| The alert server itself down (sent by the watcher, not by Grafana) | **rings** | no other alert can be sent |
+| Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message, once a day while it lasts | can wait; an order with no courier already goes to the fleet's duty person |
+| Test servers (`env=test`) and the demo fleet | nothing | |
+
+- The list of what rings is two routes in `local-live-alerts.yaml`. **A new probe or a new rule does not ring until it is named there.** When a second restaurant or fleet trades, add its address and its sign-in.
+- "An ordinary message" is quiet at night only if the person sets quiet hours in the Pushover app; an iPhone also needs "Critical Alerts" switched on in the app for a ringing one to get through silent and Focus.
+- The list rings at any hour: the settings do not know opening hours. If nothing should ring while every restaurant is closed, that is a mute timing on the ringing routes (the ringing then starts when the mute ends, if the thing is still down). Not added.
+
+### Settings (on the servers, never in git)
+
+| What | Alert server, in `grafana/provisioning/secrets/` (`root:root`, `0640`) | Watcher's server, in `/etc/watch-observability/` (`root:root`, `0600`) |
+|---|---|---|
+| The person's Pushover user key | `duty-person-to` | `duty-person-to` |
+| Our Pushover application token | `duty-person-sender` | `duty-person-sender` |
+| The switch, last | `.env`: `DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml` | none: two files with something in them are the switch |
+
+- **Without the `.env` line** the person's copy of each alert goes to `alert-sink`, which logs one line and keeps none of the text (`local-duty-person.yaml`). Grafana's log says `duty person: OFF`.
+- **With the line but a file missing or blank,** Grafana starts and our chat is told as before; the log says `duty person: NOT REACHED`, and Pushover refuses each try (it still receives the alert's title and text).
+- **A name in `.env` with no file behind it** makes `docker compose up` refuse; the running container stays.
+- What leaves the server: the alert's name, the address probed, or the service, tenant and alert code; a link to the alert rule. No log line, no order number, no customer detail.
+
+### Roll-out, in this order
+
+1. **A yes for Pushover** (a new outside company that gets alert text), a person, and a Pushover application of ours (free; the person pays for their app once).
+2. On the alert server copy `docker-compose.yml`, `grafana/provisioning/alerting/`, `grafana/duty-person/` and `alert-sink/www/cgi-bin/duty-person` (executable), then `sudo docker compose up -d --no-deps grafana`. The log says `duty person: OFF` and everything else is as before. This can be done at once.
+3. Put the two files on the alert server, add the `.env` line, run the same command, and check the log says `duty person: ON`.
+4. On the watcher's server run `sudo bash install.sh` in `watch-observability/` (it makes the two files, empty), then write the two values into them. No restart.
+5. **Switch the person on after the move, not before:** the move takes servers on the ringing list down on purpose.
+6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both look real.
+   - Through Grafana: move the test address aside (step "one alert, seen arriving" of the move guide, or move `alert-sink/www/test-ok` away and back).
+   - From the watcher, on its server (tells only the person, because the temporary folder has no chat address):
+     ```bash
+     d=$(sudo mktemp -d)
+     sudo cp /etc/watch-observability/duty-person-to /etc/watch-observability/duty-person-sender "$d"/
+     sudo env STATE_DIRECTORY="$d" CREDENTIALS_DIRECTORY="$d" WATCH_URL_BASE=http://127.0.0.1:9 WATCH_FAILS_NEEDED=1 \
+       bash /usr/local/lib/watch-observability/watch-observability.sh
+     sudo rm -r "$d"
+     ```
+     The last line ends `alerted=0 person=1 body=`.
+
+### What still reaches nobody
+
+- **The alert server and the watcher's server both down.**
+- **The way to the person broken** (a wrong or withdrawn key, Pushover down, the phone off or the app signed out): it shows only in Grafana's log and the watcher's journal. Nothing watches it, so see one arrive again now and then. Our chat is still told while the Arc host is up.
+- **A Grafana that runs and answers health but sends nothing:** the watcher only asks whether it answers.
+- **Logs that stop arriving:** the Critical rules then say nothing (the rule for that is paused until after the move).
+- **One person.** If they do not acknowledge, nobody else is rung.
+- **One false ring to expect:** the watcher rings if its own server cannot reach the alert server for about 15 minutes, though both are fine.
+
+### Changing how the person is reached
+
+For Grafana's alerts: write `grafana/duty-person/<way>.yaml` with the same two contact point names and uids, another `type` and `settings`, name it in `.env`, and recreate Grafana. Routes, rules and the chat stay. A way that needs other values than two needs a line in the start script too (`docker-compose.yml`). For the watcher: the function `tell` in `watch-observability.sh` is the Pushover call, and is the only thing to change there.
+
+### Way back
+
+- **The person only:** take the line out of `.env`, `sudo docker compose up -d --no-deps grafana`; empty (do not delete) the two files on the watcher's server.
+- **All of it:** Grafana keeps a provisioned contact point after its file is gone. Put the earlier `docker-compose.yml` **and** `local-live-alerts.yaml` back, delete `local-duty-person.yaml`, copy `ops/duty-person-way-back.yaml` into `grafana/provisioning/alerting/`, run `sudo docker compose up -d --no-deps --force-recreate grafana`, check Grafana is up, then delete that copy. Going back on the courier or held-order alerts too: do this first.
+
+### Proof
+
+`python3 ops/duty-person-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about 45 minutes) starts throwaway Grafana 12.3.0, Loki, Prometheus, a receiver in place of our chat and a stand-in for Pushover on networks with no route out, and prints who got what; each switch-off must turn it red for its own reason. It also runs the watcher's tests and their switch-offs.
+
 ## Watching the watcher
 
 Added 11 Dec 2026 (T-1211, master plan part 09 step 1). The live alerts above can't announce their own death: if Grafana or Prometheus stops, nothing is sent. So a second, tiny check runs from another Local-owned server and watches them, and this stack watches it back.
@@ -395,6 +469,7 @@ observability Prometheus --probes every minute--> watch-status /cgi-bin/heartbea
 - **The watcher** (`watch-observability/`, installed on osrm-mt-1 by `install.sh`): a systemd timer every 5 minutes. After **3 failures in a row** (HTTP not 200, or no answer) it posts **once** to the same Arc webhook the Grafana alerts use (JSON `status`, `title`, `message`), and **once** when the status page answers 200 again. A post that is refused is retried on the next run and is not repeated once it has gone through. The webhook URL is read from a root-only file (`/etc/watch-observability/webhook-url`, filled from the Vault item `local-live-alerts-webhook-url`) as a systemd credential, put into a private curl config file, never on a command line, in the journal or in a message. Its state: `sudo cat /var/lib/watch-observability/last-check`; its log: `sudo journalctl -t watch-observability`.
 - **The other way:** Prometheus probes `watch-status`'s heartbeat as a target (`kind=watcher-heartbeat`), so the existing rule "Local service not answering" alerts when the watcher's timer has been quiet for about 13 minutes. The target is commented out in `prometheus.yml` until the watcher is installed on osrm-mt-1 (switch it on in the same change as the install; the page answers 200 for 15 minutes after the container starts, then needs a beat). Anything on osrm-mt-1 or in the stack's Docker network can POST a beat, so a faked beat could hide a dead watcher; both are ours, so that risk is accepted.
 - **Tests:** `bash watch-observability/test/test.sh` (a fake status page and a fake webhook on loopback; needs bash, curl, jq, python3).
+- **The person (T-1224):** with their two files filled in, the watcher also rings them, straight from this server, so it does not depend on the Arc host ("A person as second receiver of our own alerts").
 - **Not covered:** both observability and osrm-mt-1 dying at once. Planned that way (two servers, two failures).
 - **To rotate the webhook URL:** write the new value into `grafana/provisioning/secrets/local-live-alerts-webhook-url` on observability and restart Grafana, **and** into `/etc/watch-observability/webhook-url` on osrm-mt-1 (read at each run, no restart needed).
 - **To remove it:** on osrm-mt-1 `sudo systemctl disable --now watch-observability.timer`, delete `/etc/systemd/system/watch-observability.*`, `/usr/local/lib/watch-observability`, `/etc/watch-observability` and `/var/lib/private/watch-observability` (and its symlink `/var/lib/watch-observability`), then `sudo systemctl daemon-reload`; on observability remove the `watch-status` service and the `watcher-heartbeat` target (HUP Prometheus) and `docker rm -f watch-status`.
