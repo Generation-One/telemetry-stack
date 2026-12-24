@@ -1,53 +1,31 @@
 # The second receiver of our live alerts: a PERSON, on a way that does not run through the Arc host (mai).
 # The Platform chat (contact point local-platform-lead, local-live-alerts.yaml) still gets every alert, as before.
 #
-# TO CHANGE HOW THE PERSON IS REACHED, change "type" and "settings" below and keep "name" and "uid". The routes stay.
-# The settings read two values only, whatever the way is:
-#   DUTY_PERSON_TO   the person's own address for that way (Pushover: their user key)
-#   DUTY_PERSON_SENDER  our sending key for that way (Pushover: an application token)
-# They come from two files on the server, never from git: grafana/provisioning/secrets/duty-person-to and
-# .../duty-person-sender. docker-compose.yml reads them. WITHOUT BOTH, NOTHING IS SENT TO ANYBODY and Grafana runs as
-# before (README, "A person as second receiver").
+# THIS FILE IS THE "NOT SET UP" VERSION: the person's copy only goes to alert-sink, which writes one line saying so
+# and keeps none of the alert's text ("sudo docker logs alert-sink"). It reads no secret and no setting, so Grafana
+# starts with it in any container, old or new.
+# The real version is grafana/duty-person/pushover.yaml. docker-compose.yml puts it in this file's place when the
+# server's .env names it (README, "A person as second receiver"). Keep the same two names and uids in both.
 #
-# NEVER restart a Grafana with this file in a container made from an older docker-compose.yml: the two values are then
-# empty, the contact point is refused and Grafana does not start. Recreate the container instead.
-#
-# Two entries: "wake" rings through the phone's quiet hours until acknowledged; "quiet" is an ordinary message that the
-# phone holds back during its quiet hours. Which alert gets which is in local-live-alerts.yaml.
-# No text of a log line is sent: only the alert's name, the service, the tenant, the code and the address probed.
+# Two entries: "wake" rings through the phone's quiet hours; "quiet" does not. Which alert gets which is in
+# local-live-alerts.yaml.
 apiVersion: 1
 contactPoints:
   - orgId: 1
     name: local-duty-person-wake
     receivers:
       - uid: local-duty-person-wake
-        type: pushover
+        type: webhook
         disableResolveMessage: false
         settings:
-          userKey: '$__env{DUTY_PERSON_TO}'
-          apiToken: '$__env{DUTY_PERSON_SENDER}'
-          priority: '2'       # emergency: rings until acknowledged
-          okPriority: '-1'    # "it is over" makes no sound
-          retry: '60'
-          expire: '3600'
-          uploadImage: false
-          title: '{{ if .Alerts.Firing }}Local: ACT NOW{{ else }}Local: over{{ end }} ({{ .CommonLabels.alertname }})'
-          message: |-
-            {{ range .Alerts }}{{ .Status }}: {{ .Labels.alertname }}{{ if .Labels.instance }} {{ .Labels.instance }}{{ end }}{{ if .Labels.service_name }} {{ .Labels.service_name }} {{ .Labels.service_tenant_name }} {{ .Labels.alert_code }}{{ end }}
-            {{ end }}
+          url: http://alert-sink:8080/cgi-bin/duty-person
+          httpMethod: POST
   - orgId: 1
     name: local-duty-person-quiet
     receivers:
       - uid: local-duty-person-quiet
-        type: pushover
+        type: webhook
         disableResolveMessage: false
         settings:
-          userKey: '$__env{DUTY_PERSON_TO}'
-          apiToken: '$__env{DUTY_PERSON_SENDER}'
-          priority: '0'
-          okPriority: '-1'
-          uploadImage: false
-          title: '{{ if .Alerts.Firing }}Local: to look at{{ else }}Local: over{{ end }} ({{ .CommonLabels.alertname }})'
-          message: |-
-            {{ range .Alerts }}{{ .Status }}: {{ .Labels.alertname }}{{ if .Labels.instance }} {{ .Labels.instance }}{{ end }}{{ if .Labels.service_name }} {{ .Labels.service_name }} {{ .Labels.service_tenant_name }} {{ .Labels.alert_code }}{{ end }}
-            {{ end }}
+          url: http://alert-sink:8080/cgi-bin/duty-person
+          httpMethod: POST

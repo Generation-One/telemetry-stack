@@ -21,6 +21,12 @@ fi
 chown root:root /etc/watch-observability /etc/watch-observability/webhook-url
 chmod 700 /etc/watch-observability
 chmod 600 /etc/watch-observability/webhook-url
+# The duty person (T-1224): two files, made empty. Ops fills them; no new install is needed then.
+for f in duty-person-to duty-person-sender; do
+  [ -e "/etc/watch-observability/$f" ] || install -m 600 -o root -g root /dev/null "/etc/watch-observability/$f"
+  chown root:root "/etc/watch-observability/$f"
+  chmod 600 "/etc/watch-observability/$f"
+done
 install -m 644 -o root -g root watch-observability.service watch-observability.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now watch-observability.timer

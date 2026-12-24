@@ -12,6 +12,10 @@
 #      alerts use (JSON status, title, message). When the status page answers 200 again it posts ONE
 #      "resolved". If a post fails it is retried on the next run, never repeated once it has gone.
 #
+# A PERSON AS SECOND RECEIVER (T-1224): when the files duty-person-to and duty-person-sender are not empty, step 3 also
+# tells the duty person, by Pushover, straight from this server: the webhook above ends on the Arc host, so without this
+# nobody hears that the alert system is down while that host is down too. Each of the two is retried on its own.
+#
 # Exit status: 0 whenever the checks ran, even if observability is down (that is the thing it reports).
 # Non-zero only for a local fault (no temp dir, state folder or state files that can't be written), so
 # systemd shows the unit as failed.
@@ -24,9 +28,12 @@ umask 077
 
 BASE=${WATCH_URL_BASE:-http://observability.generation.one:3216}
 STATE=${STATE_DIRECTORY:-/var/lib/watch-observability}
-CRED=${CREDENTIALS_DIRECTORY:-/etc/watch-observability}/webhook-url
+CREDDIR=${CREDENTIALS_DIRECTORY:-/etc/watch-observability}
+CRED=$CREDDIR/webhook-url
+PERSON_URL=${WATCH_PERSON_URL:-https://api.pushover.net/1/messages.json}
 NEED=${WATCH_FAILS_NEEDED:-3}
 EVERY_MIN=${WATCH_INTERVAL_MIN:-5}
+AGAIN=${WATCH_PERSON_AGAIN_RUNS:-24}
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -40,6 +47,8 @@ fails=$(num "$(cat "$STATE/fails" 2>/dev/null || true)")
 alerted=0
 [ "$(cat "$STATE/alerted" 2>/dev/null || true)" = 1 ] && alerted=1
 since=$(cat "$STATE/since" 2>/dev/null || true)
+told=0
+[ "$(cat "$STATE/person" 2>/dev/null || true)" = 1 ] && told=1
 
 # post STATUS TITLE MESSAGE: returns 0 only if the webhook answered 2xx.
 post() {
@@ -62,6 +71,38 @@ post() {
   esac
 }
 
+# person_set: true when both of the person's files hold something; leaves the trimmed values in $TMP.
+person_set() {
+  local f
+  for f in duty-person-to duty-person-sender; do
+    [ -r "$CREDDIR/$f" ] || return 1
+    tr -d '[:space:]' < "$CREDDIR/$f" > "$TMP/$f"
+    [ -s "$TMP/$f" ] || return 1
+  done
+}
+
+# tell TITLE MESSAGE PRIORITY: to the duty person. Returns 0 only if Pushover answered 2xx. 2 rings until acknowledged.
+tell() {
+  local c
+  printf '%s' "$1" > "$TMP/title"
+  printf '%s' "$2" > "$TMP/message"
+  {
+    printf 'url = "%s"\n' "$PERSON_URL"
+    printf 'data-urlencode = "user@%s"\n' "$TMP/duty-person-to"
+    printf 'data-urlencode = "token@%s"\n' "$TMP/duty-person-sender"
+    printf 'data-urlencode = "title@%s"\n' "$TMP/title"
+    printf 'data-urlencode = "message@%s"\n' "$TMP/message"
+    printf 'data-urlencode = "priority=%s"\n' "$3"
+    if [ "$3" = 2 ]; then printf 'data-urlencode = "retry=60"\ndata-urlencode = "expire=3600"\n'; fi
+  } > "$TMP/person.cfg"
+  c=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -K "$TMP/person.cfg" 2>/dev/null) || true
+  rm -f "$TMP/person.cfg"
+  case "$c" in
+    2??) return 0 ;;
+    *) log "the duty person's way answered ${c:-none}"; return 1 ;;
+  esac
+}
+
 # 1. ask the status page (IPv4: the page is published on IPv4 only)
 code=$(curl -4 -s -m 10 -o "$TMP/body" -w '%{http_code}' "$BASE/cgi-bin/status" 2>/dev/null) || true
 [ -n "$code" ] || code=000
@@ -79,15 +120,23 @@ if [ "$code" = 200 ]; then
     if post resolved "[RESOLVED] Alert system answering again" \
       "Grafana and Prometheus on observability.generation.one are answering again (status: ${body}). Posted once by the watcher on ${host}."; then
       alerted=0
-      since=
       log "recovered: resolve posted"
     else
       log "recovered, but the resolve could not be posted: will retry next run"
     fi
-  else
-    # a short blip that never alerted must not backdate a later outage
-    since=
   fi
+  if [ "$told" = 1 ]; then
+    if ! person_set; then
+      told=0
+    elif tell "Local: the alert server is back" "observability.generation.one is answering again." -1; then
+      told=0
+      log "recovered: duty person told"
+    else
+      log "recovered, but the duty person could not be told: will retry next run"
+    fi
+  fi
+  # a short blip that never alerted must not backdate a later outage
+  if [ "$alerted" = 0 ] && [ "$told" = 0 ]; then since=; fi
 else
   result=FAIL
   [ "$fails" -lt 1000 ] && fails=$((fails + 1))
@@ -101,11 +150,23 @@ else
       log "alert could not be posted: will retry next run"
     fi
   fi
+  # Not told yet, or AGAIN runs (2 hours) since the outage reached NEED: ringing stops by itself after an hour. The same
+  # sum tells them of a new outage when the "it is back" message of the last one never got through.
+  if [ "$fails" -ge "$NEED" ] && { [ "$told" = 0 ] || [ $(((fails - NEED) % AGAIN)) = 0 ]; } && person_set; then
+    if tell "Local: ACT NOW, the alert server is down" \
+      "No alert about Local's live services can reach you until observability.generation.one is back. It has not answered for about $((fails * EVERY_MIN)) minutes (HTTP ${code}; 000 means no answer at all)." 2; then
+      told=1
+      log "duty person told after ${fails} failures"
+    else
+      log "duty person could not be told: will retry next run"
+    fi
+  fi
 fi
 
 printf '%s\n' "$fails" > "$STATE/fails"
 printf '%s\n' "$alerted" > "$STATE/alerted"
 printf '%s\n' "$since" > "$STATE/since"
-printf '%s %s status=%s fails=%s alerted=%s body=%s\n' "$(now)" "$result" "$code" "$fails" "$alerted" "$body" > "$STATE/last-check"
+printf '%s\n' "$told" > "$STATE/person"
+printf '%s %s status=%s fails=%s alerted=%s person=%s body=%s\n' "$(now)" "$result" "$code" "$fails" "$alerted" "$told" "$body" > "$STATE/last-check"
 cat "$STATE/last-check"
 exit 0

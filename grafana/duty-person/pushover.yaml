@@ -1,0 +1,47 @@
+# The person as second receiver, reached by Pushover (T-1224). NOT loaded from this folder: docker-compose.yml puts it in
+# the place of grafana/provisioning/alerting/local-duty-person.yaml when the server's .env says
+# DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml (README, "A person as second receiver").
+#
+# TO CHANGE HOW THE PERSON IS REACHED, change "type" and "settings" here and keep "name" and "uid". The routes stay.
+# Two values only, whatever the way is, each from its own file on the server, never from git:
+#   DUTY_PERSON_TO       the person's own address for that way (Pushover: their user key)     secrets/duty-person-to
+#   DUTY_PERSON_SENDER   what we send with (Pushover: our application token)                  secrets/duty-person-sender
+# The container's start reads them and puts "not-set" where a file is missing, so Grafana starts either way.
+# NO "$" anywhere else in the settings: Grafana would read it as a variable.
+# No text of a log line is sent: only the alert's name, the address probed, the service, the tenant and the code.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: local-duty-person-wake
+    receivers:
+      - uid: local-duty-person-wake
+        type: pushover
+        disableResolveMessage: false
+        settings:
+          userKey: '$__env{DUTY_PERSON_TO}'
+          apiToken: '$__env{DUTY_PERSON_SENDER}'
+          priority: '2'       # rings again and again until the person taps "acknowledge"
+          retry: '60'
+          expire: '3600'
+          okPriority: '-1'    # "it is over" makes no sound
+          uploadImage: false
+          title: '{{ if .Alerts.Firing }}Local: ACT NOW{{ else }}Local: over{{ end }} ({{ .CommonLabels.alertname }})'
+          message: |-
+            {{ range .Alerts }}{{ .Status }}: {{ if .Labels.instance }}{{ .Labels.instance }}{{ else if .Labels.service_name }}{{ .Labels.service_name }} {{ .Labels.service_tenant_name }} {{ .Labels.alert_code }}{{ else }}the check itself is failing{{ end }}
+            {{ end }}
+  - orgId: 1
+    name: local-duty-person-quiet
+    receivers:
+      - uid: local-duty-person-quiet
+        type: pushover
+        disableResolveMessage: false
+        settings:
+          userKey: '$__env{DUTY_PERSON_TO}'
+          apiToken: '$__env{DUTY_PERSON_SENDER}'
+          priority: '0'       # an ordinary message; the phone holds it back in its quiet hours
+          okPriority: '-1'    # "it is over" makes no sound
+          uploadImage: false
+          title: '{{ if .Alerts.Firing }}Local: to look at{{ else }}Local: over{{ end }} ({{ .CommonLabels.alertname }})'
+          message: |-
+            {{ range .Alerts }}{{ .Status }}: {{ if .Labels.instance }}{{ .Labels.instance }}{{ else if .Labels.service_name }}{{ .Labels.service_name }} {{ .Labels.service_tenant_name }} {{ .Labels.alert_code }}{{ else }}the check itself is failing{{ end }}
+            {{ end }}

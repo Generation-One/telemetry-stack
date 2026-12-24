@@ -1,0 +1,7 @@
+#!/bin/sh
+# Where the person's copy of an alert goes while the person is not set up (grafana/provisioning/alerting/
+# local-duty-person.yaml). It throws the message away and logs one line: an alert can quote a log line, and this
+# container's log is not kept to the 30 days.
+head -c "${CONTENT_LENGTH:-0}" >/dev/null
+printf '%s alert-sink: an alert was due to the duty person, who is not set up\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >&2
+printf 'Content-Type: text/plain\r\n\r\nok\n'

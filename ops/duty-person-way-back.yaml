@@ -1,0 +1,9 @@
+# Way back for the person as second receiver (README, "A person as second receiver"). Grafana keeps a provisioned contact
+# point after its file is gone. Copy this file into grafana/provisioning/alerting/ for ONE start, together with the earlier
+# local-live-alerts.yaml and without local-duty-person.yaml, then delete the copy.
+apiVersion: 1
+deleteContactPoints:
+  - orgId: 1
+    uid: local-duty-person-wake
+  - orgId: 1
+    uid: local-duty-person-quiet
