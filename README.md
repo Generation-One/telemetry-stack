@@ -345,8 +345,8 @@ Added 24 Dec 2026 (T-1224). An order is waiting **now** and needs a person. G1.D
 
 - **Rule:** `local-courier-waiting`, in `grafana/provisioning/alerting/local-courier-alerts.yaml` (written by hand). One entry per order, whichever line it was. It stays open 12 minutes after the last line.
 - **Which fleet:** the live route serves the tenant `localcoop` by name, and the query names it too. Lines from `dev` servers go to the test address. **The demo fleet and any other fleet reach nobody at a fleet.** A new live fleet is added in the query, in a route of its own and in `order_link`.
-- **Who gets what:** live: `HELD_ORDER_EMAIL_LIVE` (the same person as for held orders). A new order reaches them within about 5 minutes, then the whole list again every 30 minutes. Test: `HELD_ORDER_EMAIL_TEST`, at most one an hour, again once a day. No "resolved" email.
-- **How many emails (live):** one for each order that newly starts waiting, plus the whole list again every 30 to 35 minutes while any waits (41 to 48 a day if one is left all day). Never more than one every 5 minutes, so 288 a day at the very most. Count this against the mail account's daily limit.
+- **Who gets what:** live: `HELD_ORDER_EMAIL_LIVE` (the same person as for held orders). A new order reaches them within about 6 minutes, then the whole list again every 30 minutes. Test: `HELD_ORDER_EMAIL_TEST`, at most one an hour, again once a day. No "resolved" email.
+- **How many emails (live):** one when orders newly start waiting (those of the same 5 minutes share it), plus the whole list again every 30 to 35 minutes while any waits (41 to 48 a day if one is left all day). Never more than one every 5 minutes, so 288 a day at the very most. Count this against the mail account's daily limit.
 - **It needs mail switched on** ("Held orders", roll-out). With mail off, nobody at the fleet is told; our chat still is.
 - **Not covered:** what G1.Dsp raises neither line for (an order whose courier was removed, while the couriers it is then offered to keep missing it), and the same best-effort limits as every log alert here.
 

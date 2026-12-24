@@ -97,7 +97,7 @@ contactPoints:
             3. Press Send Driver Offer, choose them and press Send Offer. They have 30 seconds to accept: stay on the phone until they have.
             4. If no courier can take it: open the Advanced tab, under Order Status set New Status to Ended, type a reason, press Apply, read the warning and press Confirm. The delivery is cancelled and the customer is refunded.
             To give up on one of these orders, use step 4, not the Cancel Order button.
-            This lists all the orders flagged right now, not only the newest. A new one reaches you within about 5 minutes, and the list comes again every 30 minutes. An order you have just dealt with can still be on it for about 12 minutes.
+            This lists all the orders flagged right now, not only the newest. A new one reaches you within about 6 minutes, and the list comes again every 30 minutes. An order you have just dealt with can still be on it for about 12 minutes.
 
   - orgId: 1
     name: fleet-courier-test
