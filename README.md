@@ -400,6 +400,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 - Ringing is grouped by server, so a server that dies rings once, not once for each thing on it. When one of two broken things on a server comes back, it rings again for the other.
 - The list of what rings is two routes in `local-live-alerts.yaml`. **A new probe or a new rule does not ring until it is named there.** When a second restaurant or fleet trades, add its address and its sign-in.
 - "An ordinary message" is quiet at night only if the person sets quiet hours in the Pushover app; an iPhone also needs "Critical Alerts" switched on in the app for a ringing one to get through silent and Focus.
+- **Before planned work** on a server on the list, set a silence in Grafana for its `box`, or it rings.
 - The list rings at any hour: the settings do not know opening hours. If nothing should ring while every restaurant is closed, that is a mute timing on the ringing routes (the ringing then starts when the mute ends, if the thing is still down). Not added.
 
 ### Settings (on the servers, never in git)
@@ -423,8 +424,8 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 3. Put the two files on the alert server, add the `.env` line, run the same command, and check the log says `duty person: ON`.
 4. On the watcher's server run `sudo bash install.sh` in `watch-observability/` (it makes the two files, empty, and says `duty person: OFF`), write the two values into them, and run it again: it says `duty person: ON`. With either file empty the watcher's unit is as it was before.
 5. **Do steps 3 and 4 once the moved servers are up, not before** (the move takes servers on the ringing list down on purpose).
-6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both look real. Test with a new alert, not with one that was already firing.
-   - Through Grafana: move the test address aside (step "one alert, seen arriving" of the move guide, or move `alert-sink/www/test-ok` away and back).
+6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both look real. Look at what is firing before you switch on: all of it may reach them at once. Test with a new alert.
+   - Through Grafana: move the test address aside (step "one alert, seen arriving" of the move guide, or move `alert-sink/www/test-ok` away and back; the test address is watched only once the move-day list is in `prometheus.yml`).
    - From the watcher, on its server (tells only the person, because the temporary folder has no chat address):
      ```bash
      d=$(sudo mktemp -d)
