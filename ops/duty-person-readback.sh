@@ -36,8 +36,9 @@ for s in ${RING_SERVICES:-global-noc merchant-coop merchant dsp}; do
 done
 # a file changed after the start is not the one Grafana runs with
 for f in grafana/duty-person/opening-hours.server.yaml grafana/provisioning/secrets/duty-person-to grafana/provisioning/secrets/duty-person-sender grafana/provisioning/secrets/duty-person-next; do
-  # both in UTC, written alike, so they compare as text
-  if [ -e "$f" ] && [[ "$(date -u -r "$f" +%Y-%m-%dT%H:%M:%S)" > "${started:0:19}" ]]; then no "a restart: $f changed after grafana started"; fi
+  [ -e "$f" ] || continue
+  changed=$(find "$f" -maxdepth 0 -newermt "${started:0:19}Z") || { no "cannot tell whether $f changed after grafana started"; continue; }
+  if [ -n "$changed" ]; then no "a restart: $f changed after grafana started"; fi
 done
 [ "$bad" = 0 ] && echo "PASS" || echo "STOP: not ready to ring a person as set up"
 exit $bad

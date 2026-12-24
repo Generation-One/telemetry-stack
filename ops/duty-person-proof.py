@@ -688,6 +688,9 @@ def judge(v, work, net, up):
         code, out = readback(v, work, RING_HOSTS='nobody-watches.example', RING_SERVICES='nobody-logs')
         if code == 0 or 'never rung: nobody-watches.example' not in out or 'no log line from nobody-logs' not in out:
             bad.append('the read-back passed something that is not watched or not logging: ' + out[-400:])
+        os.utime(work + '/grafana/provisioning/secrets/duty-person-next')   # changed after Grafana started
+        code, out = readback(v, work)
+        if code == 0 or 'MISSING: a restart' not in out: bad.append('the read-back passed a value changed after the start: ' + out[-400:])
     return bad, table_of(got) if settings == 'on' else []
 
 def run_batch(batch, base, net, results):
