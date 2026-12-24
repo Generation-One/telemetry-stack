@@ -407,6 +407,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 Everything else is for the chat alone. Test servers and the demo fleet ring nobody. Each ringing message says what is wrong in plain words, then **"Next:"** and the line written at set-up; the money ones say "Don't refund anything in Stripe". No order number, amount or log text leaves the server; a "not answering" ring names the address; Grafana adds a link to its alert list.
 
 - The rules are in `local-person-alerts.yaml`. Each names its own receiver (no line in the notification policy). **A new restaurant, fleet or service does not ring until it is added there** (and in `prometheus.yml`, job `local-person-health`).
+- **A rule whose query fails is quiet, and still says it is healthy.** So each ringing log query has a twin for the chat that sends `DatasourceError` when it cannot be run, and the read-back runs every query against the log store.
 - The two Stripe and signed-record alerts also reach the chat ("Stripe catch-up is failing", "The co-op signed record is being left out"): no Critical alert covered those lines.
 - An iPhone needs "Critical Alerts" switched on in the Pushover app for a ring to get through silent and Focus.
 - **Before planned work** set a silence in Grafana (label `box`, or the rule's name), or it rings.
@@ -419,7 +420,7 @@ One setting for the one restaurant, in Malta time (summer time is handled). Give
 sudo python3 ops/write-opening-hours.py --open 'mon-sun 11:00-23:00'
 ```
 
-It prints the week: **read it back** to the person who gave it. It writes `grafana/duty-person/opening-hours.server.yaml` (switched on by the `.env` line below, then recreate Grafana) and `watch-observability/opening-hours` (copy it to the watcher's server beside `install.sh`, run `sudo bash install.sh`). **Without hours the person is rung at any hour**, Grafana's log says `opening hours NOT SET`, `install.sh` prints it, and the read-back fails. The example hours above are not Eat Me's: fill in the real ones at the move.
+It prints the week: **read it back** to the person who gave it. **Never edit the hours file by hand** (one Grafana cannot read stops Grafana, and every alert with it); write it with this and run the read-back. It writes `grafana/duty-person/opening-hours.server.yaml` (switched on by the `.env` line below, then recreate Grafana) and `watch-observability/opening-hours` (copy it to the watcher's server beside `install.sh`, run `sudo bash install.sh`). **Without hours the person is rung at any hour**, Grafana's log says `opening hours NOT SET`, `install.sh` prints it, and the read-back fails. The example hours above are not Eat Me's: fill in the real ones at the move.
 
 ### Settings (on the servers, never in git)
 

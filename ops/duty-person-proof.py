@@ -11,6 +11,7 @@ how long a probe must be down is set to 0s, so that nobody waits 15 minutes.
   before          the files as they were before this change: what our chat got then
   person-on       set up, hours not set: who is rung and for what; our chat gets everything as before
   coop-only       only the delivery co-op is not answering: rung
+  broken-query    one log query cannot be run: the chat is told (DatasourceError) and the read-back fails, naming it
   quiet           lines that must ring nobody: test server, demo fleet, payout, 4 Stripe failures, one record line,
                   the text threshold, yesterday's cap
   closed          hours set, Eat Me closed now: only a paid order and the test address ring; chat hears everything
@@ -241,13 +242,18 @@ def off_money_env(f): in_rule(f, 'local-person-money-order', 'deployment_environ
 def off_money_demo(f): in_rule(f, 'local-person-money-order', ' | service_tenant_name!="demo"')
 def off_stripe_count(f): in_rule(f, 'local-person-money-stripe', 'params: [4]', 'params: [0]')
 def off_record_window(f):
-    in_rule(f, 'local-person-money-coop-record', '\n                and sum(count_over_time({service_name=~".+", service_name!="dsp-coop"} |= `omitting signedRecord from GET /api/discovery` | deployment_environment_name!="dev" [5m] offset 10m))')
+    in_rule(f, 'local-person-money-coop-record', '\n                and sum(count_over_time({service_name="merchant-coop"} |= `omitting signedRecord from GET /api/discovery` | deployment_environment_name!="dev" [5m] offset 10m))')
 def off_cap_day(f): in_rule(f, 'local-person-sms-cap', ' | cap_today="yes"')
 def off_cap_text(f): in_rule(f, 'local-person-sms-cap', '|= `daily hard cap reached; sends are refused`', '|= `(7532)`')
 def off_blind(f): in_rule(f, 'local-person-blind', 'execErrState: Alerting', 'execErrState: KeepLast')
 def off_blind_muted(f): in_rule(f, 'local-person-blind', '          mute_time_intervals: [eat-me-closed]\n')
 def off_for_blind(f): in_rule(f, 'local-person-blind', 'for: 15m', 'for: 3m')
 def off_delivery_coop(f): in_rule(f, 'local-person-ordering-down', r'|dsp-mt\.generation\.one')
+def broken_query(f):
+    for uid in ('local-person-money-order', 'local-chat-check-money-order'):
+        in_rule(f, uid, 'count_over_time(', 'count_over_time_broken(')
+def off_check(f):
+    broken_query(f); in_rule(f, 'local-chat-check-money-order', 'execErrState: Error', 'execErrState: KeepLast')
 def off_mount(f): f[COMPOSE] = H.cut_block(f[COMPOSE], '      - type: bind\n        source: ${DUTY_PERSON_CONTACTS', '      # Eat Me\'s opening hours')
 def off_not_set(f):
     cut(f, COMPOSE, 'export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"',
@@ -270,6 +276,8 @@ VARIANTS = {
     'coop-only':           (None,              'on',      'new',    'coop-only',  None),
     'off-delivery-coop':   (off_delivery_coop, 'on',      'new',    'coop-only',  'delivery-coop: down on its own, and nobody was rung'),
     'quiet':               (None,              'on',      'new',    'quiet',      None),
+    'broken-query':        (broken_query,      'on',      'new',    'quiet',      None),
+    'off-check':           (off_check,         'on',      'new',    'quiet',      'a query that cannot run was told to nobody'),
     'off-money-env':       (off_money_env,     'on',      'new',    'quiet',      "rung for ['paid']"),
     'off-money-demo':      (off_money_demo,    'on',      'new',    'quiet',      "rung for ['paid']"),
     'off-stripe-count':    (off_stripe_count,  'on',      'new',    'quiet',      "rung for ['stripe']"),
@@ -311,6 +319,8 @@ VARIANTS = {
     'off-install-remove':  (('  rm -f "$dropin/duty-person.conf"\n', ''), None, 'new', 'install', 'emptied: the unit still asks'),
     'off-install-both':    (('duty-person-to ] && [ -s', 'duty-person-to ] || [ -s'), None, 'new', 'install', 'one file: the unit already asks'),
 }
+BROKEN = ('broken-query', 'off-check')   # a log query that cannot be run, on purpose
+CHECK_PAID = 'The watch on paid orders cannot read the logs'
 # run one at a time, or with their own waits
 NORMAL = ('all', 'coop-only', 'quiet', 'closed', 'blind-lost', 'blind-gone', 'blind-closed')
 
@@ -506,6 +516,7 @@ def received(work, what):
     return out
 
 def chat(work): return [a for post in received(work, 'chat') for a in post.get('alerts', []) if a.get('status') == 'firing']
+alerts_of = chat
 
 def heard(alerts, alert, key):
     return any(a['labels'].get('alertname', '') == alert and (a['labels'].get('instance', '') == key or (key and key in a['labels'].get('event', '')))
@@ -535,6 +546,23 @@ def rule_health(v, net):
 
 def person_titles():
     return [t.strip() for t in re.findall(r'(?m)^        title: (.+)$', read(RULES))]
+
+def chat_titles():
+    text = read(RULES)
+    group = text[text.index('    name: local-person-chat\n'):text.index('\ncontactPoints:')]
+    return [t.strip() for t in re.findall(r'(?m)^        title: (.+)$', group)]
+
+TWINS = {'local-chat-check-money-order': 'local-person-money-order', 'local-chat-check-prices': 'local-person-prices-stopped',
+         'local-chat-check-sms-cap': 'local-person-sms-cap', 'local-chat-stripe-catchup': 'local-person-money-stripe',
+         'local-chat-signed-record': 'local-person-money-coop-record'}
+
+def queries():
+    """{rule uid: its Loki query}, as written."""
+    out = {}
+    for block in re.split(r'(?m)^      - uid: ', read(RULES))[1:]:
+        if 'datasourceUid: P8E80F9AEF21F6940' in block and 'expr: |-\n' in block:
+            out[block.split('\n', 1)[0]] = block.split('expr: |-\n', 1)[1].split('\n          - refId:', 1)[0]
+    return out
 
 def starved(v):
     p = subprocess.run(H.DOCKER + ['inspect', name_of(v, 'grafana'), '--format', '{{.State.OOMKilled}}'], capture_output=True, text=True)
@@ -576,9 +604,10 @@ def rule_faults(v, net, files_of, mode):
     if files_of != 'before':
         missing = [t for t in person_titles() if t not in have]
         if missing: bad.append('rules not loaded: %s' % missing)
-        if mode != 'blind-gone':   # a query Grafana cannot run keeps a rule quiet for good: it must never be so
-            broken = [t for t in person_titles() if have.get(t) == 'error']
-            if broken: bad.append('rules in error: %s' % broken)
+        twins = [t for t in chat_titles() if have.get(t) == 'error']
+        if twins and v not in BROKEN: bad.append('a log query cannot be run: %s' % twins)
+        apart = [c for c, q in TWINS.items() if queries().get(c) != queries().get(q) or queries().get(q) is None]
+        if apart: bad.append('a twin does not run the query of its rule: %s' % apart)
     return bad
 
 def chat_faults(work, scenario, files_of):
@@ -688,6 +717,12 @@ def judge(v, work, net, up):
         if code == 0: bad.append('the read-back passed without opening hours')
         elif 'MISSING: the opening hours' not in out or 'MISSING: the next-step' in out or 'MISSING: DUTY_PERSON' in out:
             bad.append('the read-back named the wrong things: ' + out[-400:])
+    if v in BROKEN:
+        if not any(a['labels'].get('alertname') == 'DatasourceError' and a['labels'].get('rulename') == CHECK_PAID for a in alerts_of(work)):
+            bad.append('a query that cannot run was told to nobody')
+        code, out = readback(v, work)
+        if code == 0 or 'the query of local-person-money-order' not in out:
+            bad.append('the read-back passed a query that Loki refuses: ' + out[-400:])
     if v == 'closed':
         code, out = readback(v, work)
         if code != 0 or 'PASS' not in out: bad.append('the read-back failed a complete set-up: ' + out[-400:])

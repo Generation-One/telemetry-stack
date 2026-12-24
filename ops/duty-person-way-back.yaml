@@ -26,6 +26,12 @@ deleteRules:
     uid: local-chat-stripe-catchup
   - orgId: 1
     uid: local-chat-signed-record
+  - orgId: 1
+    uid: local-chat-check-money-order
+  - orgId: 1
+    uid: local-chat-check-prices
+  - orgId: 1
+    uid: local-chat-check-sms-cap
 deleteContactPoints:
   - orgId: 1
     uid: local-duty-person-ring-push
