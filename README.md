@@ -395,6 +395,7 @@ The phone gets the orders' links (each ends in the order number) and, from Grafa
 
 **Set up** (after "Held orders" and "Orders with no courier" are in; our own person below need not be set up, and both may be the same human with the same key):
 
+0. On the alert server copy `docker-compose.yml`, the whole of `grafana/provisioning/alerting/` and `grafana/fleet-person/`.
 1. Their Pushover user key in `grafana/provisioning/secrets/fleet-person-to`, our application token in `duty-person-sender` (both `root:root`, `0640`).
 2. `.env`: `FLEET_PERSON_CONTACTS=./grafana/fleet-person/pushover.yaml`
 3. `sudo docker compose up -d --no-deps --force-recreate --pull never grafana`; `sudo docker logs grafana 2>&1 | grep 'fleet person'` says `fleet person: ON`; `sudo docker exec grafana grafana server -v` says 12.3.0 before and after.
