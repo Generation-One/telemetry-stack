@@ -453,7 +453,7 @@ It prints the week: **read it back** to the person who gave it. It writes `grafa
        *) echo "STOP: not accepted. Pushover said: ${ans:-nothing}"; exit 1 ;;
      esac'
    ```
-   `STOP`: go no further (each send Pushover refuses counts against the server's address, and it blocks an address that keeps sending them). `PASS`: write the hours ("Opening hours"), add the two `.env` lines, run the command of step 2 again, then `sudo bash ops/duty-person-readback.sh`: it ends `PASS`.
+   `STOP`: go no further (each send Pushover refuses counts against the server's address, and it blocks an address that keeps sending them). `PASS`: write the hours ("Opening hours"), add the two `.env` lines, run the command of step 2 again, then `sudo bash ops/duty-person-readback.sh`: it ends `PASS`. It fails, naming it, while anything is missing: a key, the next line, the hours, an address on the ring list that Prometheus does not watch, or no log line from a server the money rules read (before the move most of those are still missing).
 4. On the watcher's server copy the new `watch-observability/` folder with its `opening-hours` file, run `sudo bash install.sh` (it makes the three files, empty, and says `duty person: OFF`), write the values, check them as in step 3 (with `cd /etc/watch-observability`), and run it again: `duty person: ON` and the opening hours.
 5. **Do steps 3 and 4 once the moved servers are up, not before** (the move takes servers on the list down on purpose).
 6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both ring.

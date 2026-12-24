@@ -637,9 +637,9 @@ def address_faults(got, down):
         if probe[1] not in listed and probe[1] in everything: bad.append('%s: named in a ring' % case)
     return bad
 
-def readback(v, work):
-    p = subprocess.run(['bash', work + '/' + READBACK], capture_output=True, text=True, timeout=120,
-                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana')))
+def readback(v, work, **more):
+    p = subprocess.run(['bash', work + '/' + READBACK], capture_output=True, text=True, timeout=300,
+                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **more))
     return p.returncode, p.stdout + p.stderr
 
 def table_of(got):
@@ -684,6 +684,10 @@ def judge(v, work, net, up):
     if v == 'closed':
         code, out = readback(v, work)
         if code != 0 or 'PASS' not in out: bad.append('the read-back failed a complete set-up: ' + out[-400:])
+        # its other two checks must be able to fail: something on the list that nobody watches, a server that sends nothing
+        code, out = readback(v, work, RING_HOSTS='nobody-watches.example', RING_SERVICES='nobody-logs')
+        if code == 0 or 'never rung: nobody-watches.example' not in out or 'no log line from nobody-logs' not in out:
+            bad.append('the read-back passed something that is not watched or not logging: ' + out[-400:])
     return bad, table_of(got) if settings == 'on' else []
 
 def run_batch(batch, base, net, results):
