@@ -55,8 +55,9 @@ groups:
           mute_time_intervals: [eat-me-closed]
         isPaused: false
 
-      # Answering, but saying it cannot work: Eat Me's server or the delivery company is Unhealthy (never Degraded: a missed
-      # co-op sync leaves orders working). Probed by the job local-person-health (prometheus.yml).
+      # Answering, but saying it cannot work: Eat Me's server or the delivery company is Unhealthy, or Eat Me's server says
+      # its delivery company refuses or does not answer it (the one Degraded reading that rings: a missed co-op sync leaves
+      # orders working). Probed by the job local-person-health (prometheus.yml).
       - uid: local-person-unhealthy
         title: Eat Me or the delivery company cannot take orders for 15 minutes
         condition: C

@@ -49,6 +49,21 @@ check health_strict 03-hub-dsp-none.json 0
 check health_strict 08-dsp-empty.json 0
 check health_strict 11-optional-item-unhealthy.json 1
 check health_strict 13-not-json.txt 0
+# health_hub_dsp_auth (the duty person's reading of a restaurant's server): Unhealthy, or DSP_AUTH_CHECK Degraded
+check health_hub_dsp_auth 01-healthy.json 1
+check health_hub_dsp_auth 02-degraded.json 0
+check health_hub_dsp_auth 37-3x-hub-dsp-auth-degraded.json 0
+check health_hub_dsp_auth 38-3x-hub-other-degraded.json 1
+check health_hub_dsp_auth 39-degraded-no-items-field.json 1
+check health_hub_dsp_auth 40-degraded-item-no-id.json 1
+check health_hub_dsp_auth 41-degraded-dsp-auth-no-status.json 1
+check health_hub_dsp_auth 07-hub-dsp-auth-failed.json 0
+check health_hub_dsp_auth 03-hub-dsp-none.json 0
+check health_hub_dsp_auth 11-optional-item-unhealthy.json 1
+check health_hub_dsp_auth 13-not-json.txt 0
+check health_hub_dsp_auth 16-no-overall-status.json 0
+check health_hub_dsp_auth 21-empty-object.json 0
+check health_hub_dsp_auth no-such-fixture.json 0 0
 # health_hub_dsp_none: only the DSP_NONE_CONFIGURED reason is silenced
 check health_hub_dsp_none 01-healthy.json 1
 check health_hub_dsp_none 02-degraded.json 1

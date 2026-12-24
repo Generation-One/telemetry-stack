@@ -394,7 +394,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | What | Rings | How soon | Again |
 |---|---|---|---|
 | **Ordering or delivery down:** "not answering" for Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the delivery co-op (without it a courier's phone stops hearing of offers within an hour), the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet | while open | 15 minutes | every 2 hours |
-| Eat Me's server or the delivery company says **Unhealthy** (never Degraded) | while open | 15 minutes | every 2 hours |
+| Eat Me's server or the delivery company says **Unhealthy**; or Eat Me's server says its delivery company refuses it or does not answer it (the one **Degraded** reading that rings) | while open | 15 minutes (the refusal: 15 to 20, the server rechecks every 5) | every 2 hours |
 | The alert server **cannot check** those (its prober or Prometheus is gone) | while open | 15 minutes | every 2 hours |
 | The **alert server is down** (sent by the watcher on its own server) | while open | 15 to 20 minutes | every 2 hours |
 | **Delivery prices stopped** (7701, 7702, 7703) | while open | 15 minutes after the first line | every 2 hours while a line is under 65 minutes old |
@@ -444,7 +444,7 @@ It prints the week: **read it back** to the person who gave it. **Never edit the
 **No new Grafana image is pulled here.** Every command that makes the container again has `--pull never`; `sudo docker exec grafana grafana server -v` says 12.3.0 before and after each.
 
 1. A yes for Pushover (a new outside company that gets alert text), a person, and a Pushover application of ours (free; the person pays for their app once).
-2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin). Copy to the alert server `docker-compose.yml`, the **whole** of `grafana/provisioning/alerting/` (the person's rules need `local-opening-hours.yaml`: without it Grafana does not start), `grafana/duty-person/`, `ops/write-opening-hours.py`, `ops/duty-person-readback.sh`, `ops/duty-person-rules-check.py` and `alert-sink/www/cgi-bin/duty-person` (executable); then `sudo docker compose up -d --no-deps --pull never grafana`. The log says `duty person: OFF`. It needs no person and no yes. `prometheus.yml` is not copied here: its job `local-person-health` comes with the move-day file.
+2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin). Copy to the alert server `docker-compose.yml`, the **whole** of `grafana/provisioning/alerting/` (the person's rules need `local-opening-hours.yaml`: without it Grafana does not start), `grafana/duty-person/`, `ops/write-opening-hours.py`, `ops/duty-person-readback.sh`, `ops/duty-person-rules-check.py` and `alert-sink/www/cgi-bin/duty-person` (executable); then `sudo docker compose up -d --no-deps --pull never grafana`. The log says `duty person: OFF`. It needs no person and no yes. `prometheus.yml` is not copied here: its job `local-person-health` comes with the move-day file. That job needs `blackbox/blackbox.yml` with the module `health_hub_dsp_auth` first (write the file in place, then `sudo docker restart blackbox-exporter`); without it Eat Me's reading fails and the read-back says so.
 3. Put the three files on the alert server and **check the key and token with Pushover before anything uses them** (no message is sent):
    ```bash
    sudo bash -c 'cd /opt/telemetry-stack/grafana/provisioning/secrets

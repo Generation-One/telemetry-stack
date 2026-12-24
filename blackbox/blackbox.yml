@@ -55,6 +55,19 @@ modules:
       fail_if_body_json_matches_cel: >-
         !has(body.overallStatus) || body.overallStatus == "Unhealthy"
 
+  # The duty person's reading of a restaurant's server (T-1224, 24 Dec 2026): Unhealthy, or its delivery check
+  # DSP_AUTH_CHECK Degraded. A Hub whose delivery company refuses its key, or does not answer it, says only Degraded, and no
+  # delivery can be ordered. No other Degraded reading fails here. Used only by the job "local-person-health".
+  health_hub_dsp_auth:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        !has(body.overallStatus) || body.overallStatus == "Unhealthy" || (has(body.items) && body.items.exists(i,
+          has(i.id) && i.id == "DSP_AUTH_CHECK" && has(i.status) && i.status == "Degraded"))
+
   # Silenced 11 Dec 2026: DSP_AUTH_CHECK with reason DSP_NONE_CONFIGURED ("No DSP entries configured").
   # The Hub has no DSP entry yet. Targets: 11 Hubs (list in prometheus.yml, job local-health).
   health_hub_dsp_none:
