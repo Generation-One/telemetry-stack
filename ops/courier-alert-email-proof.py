@@ -181,8 +181,8 @@ def later(net, loki, base, batch, started, up):
     res = {v: ([] if up[v] else ['grafana did not start: ' + logs(v)], []) for v in batch}
     live = lambda v: [m for m in H.mails(v, net) if H.LIVE_TO in m['to']]
     H.push(loki, ['first'], cases=LATER, ids=LATER_IDS)
-    print('batch', batch, ': one order pushed, waiting 120 s')
-    time.sleep(120)
+    print('batch', batch, ': one order pushed, waiting 180 s')
+    time.sleep(180)
     for v in batch:
         if not res[v][0] and [has(m, 'first') for m in live(v)] != [True]:
             res[v][0].append('the first order did not make exactly one email')
