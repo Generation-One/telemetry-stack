@@ -3,8 +3,8 @@
 #   bash watch-observability/test/test.sh        (needs bash, curl, jq, python3; changes nothing outside a temp dir)
 # It checks: one firing post on the 3rd failure in a row and no repeat; one resolved post; a failed post is
 # retried and goes through once; no answer counts as a failure; the heartbeat is sent every run; the webhook
-# URL never appears in the output. The duty person (T-1224): nobody is told while their files are missing or empty;
-# once filled they are told by themselves, whatever the webhook does, and the webhook whatever happens to their way.
+# URL never appears in the output. The duty person (T-1224): rung only after 4 failures (15 minutes) and only while open;
+# whatever the webhook does, and the webhook whatever happens to their way.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT="$HERE/../watch-observability.sh"
@@ -76,53 +76,74 @@ echo 200 > "$D/code"
 run; check "recovery after that alert: one resolved" 6 "$(posts)"
 check "  accepted posts so far" 4 "$(accepted)"
 
-# the duty person (T-1224). Everything above ran with no files for them at all.
-check "no files for the person: nobody told" 0 "$(told)"
+# the duty person (T-1224). Everything above ran with no files for them at all. The webhook has seen 6 posts so far.
+check "no files for the person: nobody rung" 0 "$(told)"
 : > "$D/cred/duty-person-to"; : > "$D/cred/duty-person-sender"
-echo 503 > "$D/code"; run; run; run
-check "empty files: still nobody told" 0 "$(told)"
+export WATCH_HOURS_FILE="$D/no-hours"
+echo 503 > "$D/code"; run; run; run; run
+check "empty files, 4 failures: still nobody rung" 0 "$(told)"
 check "  the webhook is told as before" 7 "$(posts)"
+echo 200 > "$D/code"; run
+check "  and hears that it is back" 8 "$(posts)"
 printf 'FAKEPERSON\n' > "$D/cred/duty-person-to"; printf 'FAKESENDER\n' > "$D/cred/duty-person-sender"
+printf 'Phone Anna on the usual number\n' > "$D/cred/duty-person-next"
+echo 503 > "$D/code"; run; run; run
+check "3 failures (10 minutes): the webhook is told, the person not yet" "9 0" "$(posts) $(told)"
 run
-check "files filled during the outage: person told at once" 1 "$(told)"
+check "4th failure (15 minutes): the person is rung" 1 "$(told)"
 check "  it rings until acknowledged" 2 "$(field 1 priority)"
 check "  to the person in the file" FAKEPERSON "$(field 1 user)"
 check "  sent with our key from the file" FAKESENDER "$(field 1 token)"
 check "  retry and expire are set" "60 3600" "$(field 1 retry) $(field 1 expire)"
-check "  the webhook is not told twice" 7 "$(posts)"
+check "  it says what to do next" 1 "$(field 1 message | grep -c 'Next: Phone Anna on the usual number')"
 run
-check "  and the person is not told twice" 1 "$(told)"
+check "  not twice" 1 "$(told)"
 echo 200 > "$D/code"; run
-check "recovery: one quiet message to the person" 2 "$(told)"
-check "  with low priority" -1 "$(field 2 priority)"
-check "  and the resolve to the webhook" 8 "$(posts)"
-echo 503 > "$D/code"; echo 500 > "$D/hookcode"; run; run; run
-check "webhook down (the Arc host is down): the person is told all the same" 3 "$(told)"
-echo 200 > "$D/hookcode"; echo 200 > "$D/code"; run
-check "  recovery: the person hears it, and the webhook that never got the alarm gets no resolve" "4 9" "$(told) $(posts)"
-echo 503 > "$D/code"; echo 500 > "$D/personcode"; run; run; run
-check "the person's way refusing: the webhook is told all the same" 10 "$(posts)"
-check "  and it was tried" 5 "$(told)"
-echo 200 > "$D/personcode"; run
-check "  tried again on the next run, the webhook not repeated" "6 10" "$(told) $(posts)"
-echo 200 > "$D/code"; run
-check "  recovery: both told once" "7 11" "$(told) $(posts)"
-echo 503 > "$D/code"
+check "recovery: the webhook gets its resolve, the person nothing" "10 1" "$(posts) $(told)"
+
+# opening hours: open Thursdays 10:00 to 23:00, and "now" given by the test
+printf '# hours: test\nthu 600 1380\n' > "$D/hours"
+export WATCH_HOURS_FILE="$D/hours" WATCH_NOW="Thu 09 00"
+echo 503 > "$D/code"; run; run; run; run; run
+check "closed: the webhook is told, the person is not rung" "11 1" "$(posts) $(told)"
+export WATCH_NOW="Thu 10 00"; run
+check "still down at opening: rung then" 2 "$(told)"
+run
+check "  and not again on the next run" 2 "$(told)"
+export WATCH_NOW="Thu 23 30"; run
+check "after closing: nothing" 2 "$(told)"
+export WATCH_NOW="Thu 12 00"; run
+check "still down when it next opens: rung again" 3 "$(told)"
 export WATCH_PERSON_AGAIN_RUNS=2
-run; run; run
-check "a long outage: told at the 3rd failure" 8 "$(told)"
 run
-check "  not on the next run" 8 "$(told)"
+check "a long outage: not on the next run" 3 "$(told)"
 run
-check "  but again two runs later (2 hours as shipped)" 9 "$(told)"
-check "  the webhook is told once, as before" 12 "$(posts)"
+check "  but again two runs later (2 hours as shipped)" 4 "$(told)"
 unset WATCH_PERSON_AGAIN_RUNS
-echo 200 > "$D/code"; echo 500 > "$D/personcode"; run
-echo 503 > "$D/code"; echo 200 > "$D/personcode"; run; run; run
-check "a new outage after an unsent 'it is back': the person is told again" "11 2" "$(told) $(field 11 priority)"
 echo 200 > "$D/code"; run
-check "  and then hears that it is back" "12 -1" "$(told) $(field 12 priority)"
+check "  recovery: both sides as before" "12 4" "$(posts) $(told)"
+
+# hours that cannot be read ring at any hour
+printf 'closed on Mondays\n' > "$D/hours"; export WATCH_NOW="Thu 03 00"
+echo 503 > "$D/code"; run; run; run; run
+check "unreadable hours: rung at any hour" 5 "$(told)"
+echo 200 > "$D/code"; run
+
+# the two sides never wait for each other
+export WATCH_HOURS_FILE="$D/no-hours"; unset WATCH_NOW
+echo 503 > "$D/code"; echo 500 > "$D/hookcode"; run; run; run; run
+check "webhook down (the Arc host is down): the person is rung all the same" 6 "$(told)"
+echo 200 > "$D/hookcode"; echo 200 > "$D/code"; run
+check "  recovery: nothing for the person" 6 "$(told)"
+before=$(posts)
+echo 503 > "$D/code"; echo 500 > "$D/personcode"; run; run; run; run
+check "the person's way refusing: the webhook is told all the same" $((before + 1)) "$(posts)"
+check "  and it was tried" 7 "$(told)"
+echo 200 > "$D/personcode"; run
+check "  tried again on the next run, the webhook not repeated" "8 $((before + 1))" "$(told) $(posts)"
+echo 200 > "$D/code"; run
 check "neither of the person's values appears in the output" 0 "$(grep -c -e FAKEPERSON -e FAKESENDER "$D/out.log")"
+unset WATCH_HOURS_FILE
 
 # no answer at all counts as a failure (the server is stopped for these three runs)
 kill "$SP"; wait "$SP" 2>/dev/null; SP=

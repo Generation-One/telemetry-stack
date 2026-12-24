@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the server's opening-hours file for the duty person's alerts (T-1224): the times Eat Me is CLOSED, as a Grafana
+"""Writes the opening-hours files for the duty person's alerts (T-1224): the times Eat Me is CLOSED, as a Grafana
 mute timing in Europe/Malta, so summer time is handled. Give the OPEN hours; a close at or before the open runs past midnight.
 
   python3 ops/write-opening-hours.py --open 'mon-sun 11:00-23:00'
@@ -11,7 +11,9 @@ import argparse, os, re, sys
 
 DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
-DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'grafana', 'duty-person', 'opening-hours.server.yaml')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT = os.path.join(ROOT, 'grafana', 'duty-person', 'opening-hours.server.yaml')
+WATCHER = os.path.join(ROOT, 'watch-observability', 'opening-hours')   # for the watcher's server (install.sh takes it)
 
 
 def minutes(text):
@@ -86,21 +88,24 @@ def build(rules):
         lines += ["      - years: ['1970']"]
     table = ['%-9s open %s' % (NAMES[d], ', '.join('%s-%s' % (clock(a), clock(b)) for a, b in ranges(opened[d])) or 'NOT AT ALL')
              for d in range(7)]
-    return '\n'.join(lines) + '\n', table
+    watcher = ['# hours: ' + summary] + ['%s %d %d' % (DAYS[d], a, b) for d in range(7) for a, b in ranges(opened[d])]
+    return '\n'.join(lines) + '\n', '\n'.join(watcher) + '\n', table
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--open', action='append', required=True, help='"DAYS HH:MM-HH:MM", may be given more than once')
     ap.add_argument('--out', default=DEFAULT)
+    ap.add_argument('--watcher-out', default=WATCHER)
     a = ap.parse_args()
-    text, table = build(a.open)
-    os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    with open(a.out, 'w') as f:   # in place: a rename would leave the container on the old file
-        f.write(text)
-    os.chmod(a.out, 0o644)
+    text, watcher, table = build(a.open)
+    for path, body in ((a.out, text), (a.watcher_out, watcher)):
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with open(path, 'w') as f:   # in place: a rename would leave a container on the old file
+            f.write(body)
+        os.chmod(path, 0o644)
     print('\n'.join(table))
-    print('written: ' + a.out)
+    print('written: %s (the alert server) and %s (copy it to the watcher\'s server, then install.sh)' % (a.out, a.watcher_out))
 
 
 if __name__ == '__main__':

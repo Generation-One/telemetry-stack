@@ -21,9 +21,10 @@ fi
 chown root:root /etc/watch-observability /etc/watch-observability/webhook-url
 chmod 700 /etc/watch-observability
 chmod 600 /etc/watch-observability/webhook-url
-# The duty person (T-1224): two files, made empty here. Once BOTH are filled, running this again adds them to the unit;
-# with either one empty the unit is as it was, so the person can never stop the watcher from starting.
-for f in duty-person-to duty-person-sender; do
+# The duty person (T-1224): three files, made empty here. Once the first two are BOTH filled, running this again adds them
+# to the unit (and the next-step line when it is filled too); otherwise the unit is as it was, so the person can never stop
+# the watcher from starting. Opening hours: the file "opening-hours" beside this script (ops/write-opening-hours.py).
+for f in duty-person-to duty-person-sender duty-person-next; do
   [ -e "/etc/watch-observability/$f" ] || install -m 600 -o root -g root /dev/null "/etc/watch-observability/$f"
   chown root:root "/etc/watch-observability/$f"
   chmod 600 "/etc/watch-observability/$f"
@@ -33,15 +34,19 @@ if [ -s /etc/watch-observability/duty-person-to ] && [ -s /etc/watch-observabili
   install -d -m 755 -o root -g root "$dropin"
   {
     echo '[Service]'
-    for f in duty-person-to duty-person-sender; do
-      echo "LoadCredential=$f:/etc/watch-observability/$f"
+    for f in duty-person-to duty-person-sender duty-person-next; do
+      if [ -s "/etc/watch-observability/$f" ]; then echo "LoadCredential=$f:/etc/watch-observability/$f"; fi
     done
   } > "$dropin/duty-person.conf"
   echo "duty person: ON"
+  [ -s /etc/watch-observability/duty-person-next ] || echo "duty person: next step NOT WRITTEN (/etc/watch-observability/duty-person-next)"
 else
   rm -f "$dropin/duty-person.conf"
   echo "duty person: OFF (duty-person-to and duty-person-sender are not both filled)"
 fi
+hours=/usr/local/lib/watch-observability/opening-hours
+[ -f opening-hours ] && install -m 644 -o root -g root opening-hours "$hours"
+if [ -s "$hours" ]; then echo "opening hours: $(sed -n '1s/^# hours: //p' "$hours")"; else echo "opening hours: NOT SET, the duty person is rung at any hour"; fi
 install -m 644 -o root -g root watch-observability.service watch-observability.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now watch-observability.timer

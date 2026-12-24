@@ -1,3 +1,4 @@
 .env
 grafana/provisioning/secrets/
 grafana/duty-person/opening-hours.server.yaml
+watch-observability/opening-hours

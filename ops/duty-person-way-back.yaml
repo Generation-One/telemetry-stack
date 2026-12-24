@@ -15,7 +15,11 @@ deleteRules:
   - orgId: 1
     uid: local-person-money-coop-record
   - orgId: 1
-    uid: local-person-orders-stopped
+    uid: local-person-prices-stopped
+  - orgId: 1
+    uid: local-person-sms-cap
+  - orgId: 1
+    uid: local-person-blind
   - orgId: 1
     uid: local-person-test-address
   - orgId: 1
