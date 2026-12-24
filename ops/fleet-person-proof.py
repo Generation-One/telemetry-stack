@@ -10,7 +10,8 @@ people, and the same alerts in our chat.
   before         the files before this change
   fleet-on       set up: the live fleet's person rung for orders without a courier, an ordinary message for a held order,
                  nothing for test servers, the demo fleet or another fleet; no phone message holds an order number or link
-  same-key       our person and the fleet's person are the same human with the same key: both work
+  same-key       our person and the fleet's person are the same human with the same key: both work (ours is rung for the
+                 delivery company saying it cannot work)
   not-set-up     no line in .env: nothing for Pushover
   key-missing    the line in .env but no key: Grafana starts, mail and chat as before, Pushover accepts nothing
   wrong-key      a key Pushover refuses: mail and chat as before
@@ -32,7 +33,8 @@ spec.loader.exec_module(D)
 H = D.H
 
 REPO = D.REPO
-TAG = D.TAG = H.TAG = 't1224-fleet'
+TAG = D.TAG = H.TAG = os.environ.get('PROOF_TAG') or 't1224-fleet'
+LIVE = D.LIVE
 H.SCOPE['7713'] = H.SCOPE['7708']
 FLEET_VALUE, WRONG_VALUE = 'FAKE-FLEET-VALUE', 'FAKE-WRONG-VALUE'
 _OLD = "fields.get('user') == 'FAKE-USER-VALUE'"
@@ -74,6 +76,7 @@ PHONE = {COURIER: (2, 2), HELD: (0, 1)}
 SCREEN = 'fleet.the-local.one/ops'
 # the fleet messages carry no order, so they are told apart from our own person's by their titles
 TITLES = {COURIER: 'orders without a courier', HELD: 'money is waiting'}
+OURS = 'orders cannot be taken or delivered'   # the duty person's ring for the delivery company saying it cannot work
 
 def which_message(m):
     return next((which for which, words in TITLES.items() if words in m.get('title', '')), None)
@@ -137,11 +140,16 @@ def prepare(v, work, settings, files_of):
     if VARIANTS[v][0]: VARIANTS[v][0](files)
     shutil.rmtree(work + '/grafana', ignore_errors=True)
     shutil.copytree(os.path.join(REPO, 'grafana'), work + '/grafana', ignore=shutil.ignore_patterns('secrets'))
-    live = work + '/grafana/provisioning/alerting/local-live-alerts.yaml'
+    alerting = work + '/grafana/provisioning/alerting/'
+    for name in ('local-live-alerts.yaml', 'local-person-alerts.yaml'):   # how long a thing must be down is proved elsewhere
+        with open(alerting + name) as f:
+            shorter = f.read()
+        for old in ('for: 3m', 'for: 5m', 'for: 15m'):
+            shorter = shorter.replace(old, 'for: 0s')
+        H.write(alerting + name, shorter)
+    live = alerting + 'local-live-alerts.yaml'
     with open(live) as f:
         text = f.read()
-    for old in ('for: 3m', 'for: 5m', 'for: 15m'):   # how long a probe must be down is not what is proved here
-        text = text.replace(old, 'for: 0s')
     if v in LOST:   # a 2 minute window and a 10 minute step for held orders, so that a quiet spell takes minutes, not hours
         rule = work + '/grafana/provisioning/alerting/local-held-order-alerts.yaml'
         with open(rule) as f:
@@ -166,6 +174,8 @@ def prepare(v, work, settings, files_of):
     env = {'GRAFANA_SMTP_ENABLED': 'true', 'GRAFANA_SMTP_HOST': H.HOST, 'GRAFANA_SMTP_USER': H.LOGIN,
            'HELD_ORDER_EMAIL_LIVE': H.LIVE_TO, 'HELD_ORDER_EMAIL_TEST': H.TEST_TO}
     text = ''.join('%s=%s\n' % kv for kv in env.items())
+    if settings == 'same':   # our own person set up too, next step written
+        H.write(secrets + '/duty-person-next', D.NEXT_VALUE + '\n')
     if settings in ('on', 'same', 'nokey', 'wrong'): text += CONTACTS_LINE
     if settings == 'same': text += D.CONTACTS_LINE
     H.write(work + '/proof.env', text)
@@ -272,7 +282,7 @@ def judge(v, work, net, up):
         for m in theirs:
             if str(m.get('priority')) == '2' and (m.get('retry'), m.get('expire')) != ('60', '1800'): bad.append('wrong retry or expire')
             if 'DSP_' in m.get('message', ''): bad.append('a log line is in the phone message')
-        if settings == 'same' and not any(m.get('accepted') and m.get('user') == D.USER_VALUE and D.EAT in m.get('message', '') for m in ours):
+        if settings == 'same' and not any(m.get('accepted') and m.get('user') == D.USER_VALUE and OURS in m.get('title', '') for m in ours):
             bad.append('same key: our own person was not rung')
         if settings == 'on' and ours: bad.append('our own person is not set up, but got %d messages' % len(ours))
     elif settings in ('nokey', 'wrong'):
@@ -285,7 +295,7 @@ def judge(v, work, net, up):
 def run_batch(batch, base, net, results):
     H.clean(net)
     H.d('network', 'create', '--internal', net)
-    loki = D.start_shared(base, net, {'eat-me'})
+    loki = D.start_shared(base, net, {'fleet-says'})
     works = {}
     for v in batch:
         _, settings, files_of, _ = VARIANTS[v]
