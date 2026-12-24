@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the watcher on the server that runs it (osrm-mt-1). Run as root, from this folder:
 #   sudo bash install.sh
-# Needs curl and jq on the server. The webhook URL must already be in /etc/watch-observability/webhook-url
+# Needs curl and jq on the server. Run it again after filling or emptying the duty person's two files (README). The webhook URL must already be in /etc/watch-observability/webhook-url
 # (root, 0600): see README "Watching the watcher". Safe to run twice.
 # Do not run watch-observability.sh by hand as root before the first systemd run: it would create
 # /var/lib/watch-observability as a plain folder and the unit would then fail (238/STATE_DIRECTORY).
@@ -21,12 +21,27 @@ fi
 chown root:root /etc/watch-observability /etc/watch-observability/webhook-url
 chmod 700 /etc/watch-observability
 chmod 600 /etc/watch-observability/webhook-url
-# The duty person (T-1224): two files, made empty. Ops fills them; no new install is needed then.
+# The duty person (T-1224): two files, made empty here. Once BOTH are filled, running this again adds them to the unit;
+# with either one empty the unit is as it was, so the person can never stop the watcher from starting.
 for f in duty-person-to duty-person-sender; do
   [ -e "/etc/watch-observability/$f" ] || install -m 600 -o root -g root /dev/null "/etc/watch-observability/$f"
   chown root:root "/etc/watch-observability/$f"
   chmod 600 "/etc/watch-observability/$f"
 done
+dropin=/etc/systemd/system/watch-observability.service.d
+if [ -s /etc/watch-observability/duty-person-to ] && [ -s /etc/watch-observability/duty-person-sender ]; then
+  install -d -m 755 -o root -g root "$dropin"
+  {
+    echo '[Service]'
+    for f in duty-person-to duty-person-sender; do
+      echo "LoadCredential=$f:/etc/watch-observability/$f"
+    done
+  } > "$dropin/duty-person.conf"
+  echo "duty person: ON"
+else
+  rm -f "$dropin/duty-person.conf"
+  echo "duty person: OFF (duty-person-to and duty-person-sender are not both filled)"
+fi
 install -m 644 -o root -g root watch-observability.service watch-observability.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now watch-observability.timer

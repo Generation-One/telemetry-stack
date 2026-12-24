@@ -12,10 +12,6 @@ TimeoutStartSec=90
 # The service itself runs as a throwaway user that can read nothing else of ours.
 DynamicUser=yes
 LoadCredential=webhook-url:/etc/watch-observability/webhook-url
-# The duty person (T-1224). install.sh makes both files, empty; empty means nobody is told. Empty them to stop,
-# never delete them: the unit does not start with one missing.
-LoadCredential=duty-person-to:/etc/watch-observability/duty-person-to
-LoadCredential=duty-person-sender:/etc/watch-observability/duty-person-sender
 StateDirectory=watch-observability
 NoNewPrivileges=yes
 PrivateTmp=yes

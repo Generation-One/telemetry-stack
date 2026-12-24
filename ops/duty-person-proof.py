@@ -21,6 +21,7 @@ how long a thing must be down is not what is proved here.
   way-back       README "Way back": both contact points are gone
   bad-name       a name in .env with no file behind it: compose refuses
   watcher        watch-observability/test/test.sh
+  install        watch-observability/install.sh in a throwaway container: the person only when both files are filled
   off-*          one protection removed; must be RED, and red for the stated reason
 
 usage: duty-person-proof.py [--only v1,v2] [--batch N] [--keep]
@@ -34,7 +35,7 @@ spec.loader.exec_module(H)
 
 REPO = H.REPO
 TAG = H.TAG = 't1224-person'
-PY_IMAGE = os.environ.get('PY_IMAGE', 'python:3.12-alpine')
+PY_IMAGE = os.environ.get('PY_IMAGE', 'python:3.12-slim')
 PROM_IMAGE = os.environ.get('HTTPD_IMAGE', 'prom/prometheus')
 ALERTING = 'grafana/provisioning/alerting/'
 LIVE = ALERTING + 'local-live-alerts.yaml'
@@ -231,6 +232,9 @@ VARIANTS = {
     'off-watcher-alone':  (('if [ "$fails" -ge "$NEED" ] && { [ "$told" = 0 ]', 'if [ "$alerted" = 1 ] && [ "$fails" -ge "$NEED" ] && { [ "$told" = 0 ]'),
                            None, 'new', 'watcher', 'FAIL webhook down (the Arc host is down)'),
     'off-watcher-forget': (('printf \'%s\\n\' "$told" > "$STATE/person"\n', ''), None, 'new', 'watcher', 'FAIL   and the person is not told twice'),
+    'install':            (None,         None,      'new',    'install', None),
+    'off-install-remove': (('  rm -f "$dropin/duty-person.conf"\n', ''), None, 'new', 'install', 'emptied: the unit still asks'),
+    'off-install-both':   (('duty-person-to ] && [ -s', 'duty-person-to ] || [ -s'), None, 'new', 'install', 'one file: the unit already asks'),
 }
 
 # ---------------------------------------------------------------- files
@@ -669,6 +673,48 @@ def watcher(v, base, results):
         bad = []
     results[v] = (bad, ['  ' + last])
 
+INSTALL_STEPS = r'''
+set -e
+mkdir -p /stub /etc/watch-observability /etc/systemd/system
+for t in systemctl curl jq; do printf '#!/bin/sh\nexit 0\n' > /stub/$t; chmod 755 /stub/$t; done
+export PATH=/stub:$PATH
+cd /w
+echo http://127.0.0.1/hook > /etc/watch-observability/webhook-url
+D=/etc/systemd/system/watch-observability.service.d/duty-person.conf
+say() { if [ -e $D ]; then echo "STATE $1 asks=$(grep -c /etc/watch-observability/duty-person- $D)"; else echo "STATE $1 asks=0"; fi; }
+bash install.sh >/dev/null; say empty
+echo "MODES $(stat -c %a /etc/watch-observability/duty-person-to /etc/watch-observability/duty-person-sender | tr '\n' ' ')"
+echo FAKE > /etc/watch-observability/duty-person-to
+bash install.sh >/dev/null; say one
+echo FAKE > /etc/watch-observability/duty-person-sender
+bash install.sh >/dev/null; say both
+: > /etc/watch-observability/duty-person-to
+bash install.sh >/dev/null; say emptied
+'''
+
+def install_check(v, base, results):
+    change = VARIANTS[v][0]
+    work = os.path.join(base, v)
+    shutil.copytree(os.path.join(REPO, 'watch-observability'), work)
+    if change:
+        with open(work + '/install.sh') as f:
+            text = f.read()
+        H.write(work + '/install.sh', H.cut(text, change[0], change[1]))
+    readable(work)
+    p = subprocess.run(H.DOCKER + ['run', '--rm', '--network', 'none', '--label', TAG, '-v', work + ':/w:ro', PY_IMAGE, 'bash', '-c', INSTALL_STEPS],
+                       capture_output=True, text=True, timeout=600)
+    got = dict(l.split()[1:3] for l in p.stdout.splitlines() if l.startswith('STATE '))
+    bad = []
+    if p.returncode or len(got) != 4:
+        bad = ['install.sh did not finish: ' + (p.stdout + p.stderr)[-500:]]
+    else:
+        if got['empty'] != 'asks=0': bad.append('empty files: the unit already asks for them')
+        if got['one'] != 'asks=0': bad.append('one file: the unit already asks for them')
+        if got['both'] != 'asks=2': bad.append('both files: the unit does not ask for both')
+        if got['emptied'] != 'asks=0': bad.append('emptied: the unit still asks for them')
+        if 'MODES 600 600' not in p.stdout: bad.append('the two files are not 0600')
+    results[v] = (bad, [])
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only'); ap.add_argument('--batch', type=int, default=4); ap.add_argument('--keep', action='store_true')
@@ -676,6 +722,7 @@ def main():
     names = a.only.split(',') if a.only else list(VARIANTS)
     if any(n not in VARIANTS for n in names): raise SystemExit('unknown variant; known: ' + ', '.join(VARIANTS))
     in_docker = [v for v in names if VARIANTS[v][3] != 'watcher']
+
     if in_docker:
         if subprocess.run(['docker', 'info'], capture_output=True).returncode: H.DOCKER[:0] = ['sudo', '-n']
         H.d('info', '--format', '{{.ServerVersion}}')
@@ -700,6 +747,8 @@ def main():
             phases(v, top, net, results)
         for v in [v for v in names if VARIANTS[v][3] == 'badname']:
             bad_name(v, base, results)
+        for v in [v for v in names if VARIANTS[v][3] == 'install']:
+            install_check(v, base, results)
     finally:
         if in_docker: H.clean(net)
         if not a.keep: shutil.rmtree(base, ignore_errors=True)

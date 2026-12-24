@@ -408,7 +408,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 |---|---|---|
 | The person's Pushover user key | `duty-person-to` | `duty-person-to` |
 | Our Pushover application token | `duty-person-sender` | `duty-person-sender` |
-| The switch, last | `.env`: `DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml` | none: two files with something in them are the switch |
+| The switch, last | `.env`: `DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml` | `sudo bash install.sh` again, with both files filled |
 
 - **Without the `.env` line** the person's copy of each alert goes only to `alert-sink`, which logs one line and keeps none of the text. Grafana's log says `duty person: OFF`. With the line, Pushover is added beside that stand-in.
 - **The stand-in contact points are in `local-live-alerts.yaml`,** with the routes that name them, so copying that file alone cannot stop Grafana. `local-duty-person.yaml` only takes the person's entries out when they are not set up.
@@ -421,8 +421,8 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 1. **A yes for Pushover** (a new outside company that gets alert text), a person, and a Pushover application of ours (free; the person pays for their app once).
 2. On the alert server copy `docker-compose.yml`, the whole of `grafana/provisioning/alerting/`, `grafana/duty-person/` and `alert-sink/www/cgi-bin/duty-person` (executable), then `sudo docker compose up -d --no-deps grafana`. The log says `duty person: OFF` and everything else is as before. This can be done at once.
 3. Put the two files on the alert server, add the `.env` line, run the same command, and check the log says `duty person: ON`.
-4. On the watcher's server run `sudo bash install.sh` in `watch-observability/` (it makes the two files, empty), then write the two values into them. No restart.
-5. **Switch the person on after the move, not before:** the move takes servers on the ringing list down on purpose.
+4. On the watcher's server run `sudo bash install.sh` in `watch-observability/` (it makes the two files, empty, and says `duty person: OFF`), write the two values into them, and run it again: it says `duty person: ON`. With either file empty the watcher's unit is as it was before.
+5. **Do steps 3 and 4 once the moved servers are up, not before** (the move takes servers on the ringing list down on purpose).
 6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both look real. Test with a new alert, not with one that was already firing.
    - Through Grafana: move the test address aside (step "one alert, seen arriving" of the move guide, or move `alert-sink/www/test-ok` away and back).
    - From the watcher, on its server (tells only the person, because the temporary folder has no chat address):
@@ -450,7 +450,7 @@ For Grafana's alerts: write `grafana/duty-person/<way>.yaml` with the same two c
 
 ### Way back
 
-- **The person only:** take the line out of `.env`, `sudo docker compose up -d --no-deps grafana`; empty (do not delete) the two files on the watcher's server.
+- **The person only:** take the line out of `.env`, `sudo docker compose up -d --no-deps grafana`; on the watcher's server empty the two files and run `sudo bash install.sh` again.
 - **All of it** (never delete `local-duty-person.yaml` under the new `docker-compose.yml`: the container then cannot start)**:** Grafana keeps a provisioned contact point after its file is gone. Put the earlier `docker-compose.yml` **and** `local-live-alerts.yaml` back, delete `local-duty-person.yaml`, copy `ops/duty-person-way-back.yaml` into `grafana/provisioning/alerting/`, run `sudo docker compose up -d --no-deps --force-recreate grafana`, check Grafana is up, then delete that copy. Going back on the courier or held-order alerts too: do this first.
 
 ### Proof
