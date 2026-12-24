@@ -492,7 +492,7 @@ Write `grafana/duty-person/<way>.yaml` with the same contact point name and uid,
 
 ### Proof
 
-`python3 ops/duty-person-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about two hours, never timed) starts throwaway Grafana 12.3.0, Loki, Prometheus, a receiver in place of our chat and a stand-in for Pushover on networks with no route out, and shows who is rung and when: the shipped 15 minutes, open, closed and at opening. Each switch-off must turn it red for its own reason. It also runs the watcher's tests and their switch-offs.
+`python3 ops/duty-person-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about two hours in one go, never timed; a second copy with another `PROOF_TAG` and `--only` list runs beside it) starts throwaway Grafana 12.3.0, Loki, Prometheus, a receiver in place of our chat and a stand-in for Pushover on networks with no route out, and shows who is rung and when: the shipped 15 minutes, open, closed and at opening. Each switch-off must turn it red for its own reason. It also runs the watcher's tests and their switch-offs.
 
 ## Watching the watcher
 

@@ -43,7 +43,7 @@ H = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(H)
 
 REPO = H.REPO
-TAG = H.TAG = 't1224-person'
+TAG = H.TAG = os.environ.get('PROOF_TAG') or 't1224-person'   # two copies side by side need two names (and two --only lists)
 PY_IMAGE = os.environ.get('PY_IMAGE', 'python:3.12-slim')
 PROM_IMAGE = os.environ.get('HTTPD_IMAGE', 'prom/prometheus')
 ALERTING = 'grafana/provisioning/alerting/'
@@ -730,9 +730,15 @@ def timed(batch, base, net, results):
         first = first or time.time()
     push(loki, lines(which))
     ready = time.time()
-    # timing: nothing can be 15 minutes old before the first Grafana has been up that long. opening: Eat Me opens 9 to 10
-    # minutes after the start, and a muted alert is sent at its group's next step, up to 5 minutes after that.
-    early_at, late_at = (first + 780, ready + 1200) if scenario == 'timing' else (started + 480, started + 1050)
+    # timing: nothing can be 15 minutes old before the first Grafana has been up that long (first look at 14), and a rule cut
+    # to 3 minutes needs about 6 after the lines. opening: Eat Me opens 9 to 10 minutes after the start, and a muted alert is
+    # sent at its group's next step, up to 5 minutes after that. A batch too slow for those says nothing either way.
+    early_at, late_at = (first + 840, ready + 1200) if scenario == 'timing' else (started + 480, started + 1050)
+    if ready + (390 if scenario == 'timing' else 90) > early_at:
+        for v in batch:
+            NOT_RUN[v] = 'the batch took %d s to start, too long for these timings' % (ready - started)
+            results[v] = ([], [])
+        return
     print('batch', batch, ': first look in %d s' % max(0, early_at - time.time()))
     time.sleep(max(0, early_at - time.time()))
     early = {v: set(rings(works[v])) for v in batch}
