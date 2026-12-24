@@ -217,7 +217,9 @@ policies:
         continue: true
         group_by: ['alertname']
         group_wait: 30s
-        group_interval: 1h
+        # The same step as our chat: with a longer one, an alert that starts and ends between two messages would reach
+        # the person only as "over".
+        group_interval: 5m
         repeat_interval: 24h
         routes:
           # 1. "Not answering" for what an order needs: Eat Me's server, the delivery company, the restaurants' co-op

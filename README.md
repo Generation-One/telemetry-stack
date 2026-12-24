@@ -394,7 +394,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | "Not answering": Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet, the move-day test address | **rings** through quiet hours, every minute until acknowledged (Pushover stops after 50 minutes); again every 2 hours while it lasts | without it an order cannot be placed, paid for, cooked or delivered |
 | Grafana cannot read its own probe results for 3 minutes: every address it knows goes to "not answering" at once | **rings** once for each server on the list, and one message names the rest | nothing is being watched |
 | The alert server itself down (sent by the watcher, not by Grafana) | **rings** | no other alert can be sent |
-| Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message listing them (at most one an hour for each rule, and once a day while it lasts) | can wait; an order with no courier already goes to the fleet's duty person |
+| Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message as each starts or ends (those of one rule together, at most one every 5 minutes), and once a day while it lasts | can wait; an order with no courier already goes to the fleet's duty person |
 | Test servers (`env=test`) and the demo fleet | nothing | |
 
 - Ringing is grouped by server, so a server that dies rings once, not once for each thing on it. When one of two broken things on a server comes back, it rings again for the other.
@@ -455,7 +455,7 @@ For Grafana's alerts: write `grafana/duty-person/<way>.yaml` with the same two c
 
 ### Proof
 
-`python3 ops/duty-person-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about 45 minutes) starts throwaway Grafana 12.3.0, Loki, Prometheus, a receiver in place of our chat and a stand-in for Pushover on networks with no route out, and prints who got what; each switch-off must turn it red for its own reason. It also runs the watcher's tests and their switch-offs.
+`python3 ops/duty-person-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about 80 minutes, never timed) starts throwaway Grafana 12.3.0, Loki, Prometheus, a receiver in place of our chat and a stand-in for Pushover on networks with no route out, and prints who got what; each switch-off must turn it red for its own reason. It also runs the watcher's tests and their switch-offs.
 
 ## Watching the watcher
 

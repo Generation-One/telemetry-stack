@@ -24,6 +24,9 @@ how long a thing must be down is not what is proved here.
   install        watch-observability/install.sh in a throwaway container: the person only when both files are filled
   off-*          one protection removed; must be RED, and red for the stated reason
 
+The watcher variants need no Docker. For the others, on a host whose Docker is rootless (build1), start the script inside
+Docker's network namespace: it reaches containers by their addresses.
+
 usage: duty-person-proof.py [--only v1,v2] [--batch N] [--keep]
 Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
 """
@@ -717,12 +720,11 @@ def install_check(v, base, results):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--only'); ap.add_argument('--batch', type=int, default=4); ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--only'); ap.add_argument('--batch', type=int, default=5); ap.add_argument('--keep', action='store_true')
     a = ap.parse_args()
     names = a.only.split(',') if a.only else list(VARIANTS)
     if any(n not in VARIANTS for n in names): raise SystemExit('unknown variant; known: ' + ', '.join(VARIANTS))
     in_docker = [v for v in names if VARIANTS[v][3] != 'watcher']
-
     if in_docker:
         if subprocess.run(['docker', 'info'], capture_output=True).returncode: H.DOCKER[:0] = ['sudo', '-n']
         H.d('info', '--format', '{{.ServerVersion}}')
