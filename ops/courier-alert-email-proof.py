@@ -197,9 +197,10 @@ def later(net, loki, base, batch, started, up):
         H.write(os.path.join(work, 'provisioning', 'alerting', os.path.basename(COURIER)), head + hook + tail)
         H.start_grafana(v, work, net, 'full', files['docker-compose.yml'], volume)
         if not H.wait_up(v, net): res[v][0].append('grafana did not start with the changed contact point: ' + logs(v))
-    H.push(loki, ['second'], cases=LATER, ids=LATER_IDS)
-    print('batch', batch, ': a second order pushed, waiting 360 s')
-    time.sleep(360)
+    # The first order's line again, as G1.Dsp repeats it, so a slow restart cannot let it leave the 12 minute window.
+    H.push(loki, ['first', 'second'], cases=LATER, ids=LATER_IDS)
+    print('batch', batch, ': a second order pushed, waiting 420 s')
+    time.sleep(420)
     for v in batch:
         if res[v][0]: continue
         with_second = [m for m in live(v) if has(m, 'second')]
