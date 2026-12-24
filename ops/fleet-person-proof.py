@@ -16,6 +16,7 @@ people, and the same alerts in our chat.
   wrong-key      a key Pushover refuses: mail and chat as before
   old-container  the new files in a container made from the earlier docker-compose.yml: Grafana starts
   switch         on one database: off, on, off: the phone entries come and go, the mail entries stay
+  key-lost       the key works, then stops: the next held order after a quiet spell is still mailed at once
   off-*          one protection removed; must be RED, and red for the stated reason (off-delete and off-own-uid run on one
                  database, as "switch" does)
 
@@ -37,6 +38,9 @@ FLEET_VALUE, WRONG_VALUE = 'FAKE-FLEET-VALUE', 'FAKE-WRONG-VALUE'
 _OLD = "fields.get('user') == 'FAKE-USER-VALUE'"
 assert D.FAKE.count(_OLD) == 1, 'NOT RUN: the stand-in in duty-person-proof.py changed'
 D.FAKE = D.FAKE.replace(_OLD, "fields.get('user') in ('FAKE-USER-VALUE', 'FAKE-FLEET-VALUE')")
+_KEPT = "        fields['accepted'] = ok\n"
+assert D.FAKE.count(_KEPT) == 1, 'NOT RUN: the stand-in in duty-person-proof.py changed'
+D.FAKE = D.FAKE.replace(_KEPT, "        ok = ok and not os.path.exists('/out/refuse')\n" + _KEPT)   # a key that stops working
 
 PUSH = 'grafana/fleet-person/pushover.yaml'
 FLEET = 'grafana/provisioning/alerting/local-fleet-person.yaml'
@@ -74,6 +78,7 @@ def off_not_set(f):
 def off_own_uid(f): f[PUSH] = H.cut(f[PUSH], '      - uid: fleet-courier-live-push\n', '      - uid: fleet-courier-live\n')
 def off_test(f): f[PUSH] = H.cut(f[PUSH], '    name: fleet-courier-live\n', '    name: fleet-courier-test\n')
 def off_ring(f): f[PUSH] = H.cut(f[PUSH], "          priority: '2'", "          priority: '0'")
+def off_resolve(f): f[PUSH] = H.cut(f[PUSH], 'disableResolveMessage: true', 'disableResolveMessage: false')
 def off_delete(f): f[FLEET] = H.cut(f[FLEET], 'deleteContactPoints:', 'ignored:').split('ignored:')[0]
 
 # name: (change, settings, files, words a switch-off must be red with)
@@ -85,6 +90,9 @@ VARIANTS = {
     'key-missing':   (None,        'nokey', 'new',    None),
     'wrong-key':     (None,        'wrong', 'new',    None),
     'old-container': (None,        'off',   'old',    None),
+    # The key works, then stops working. After a quiet spell the next held order must still be mailed at once.
+    'key-lost':      (None,        'on',    'new',    None),
+    'off-resolve':   (off_resolve, 'on',    'new',    'the second order waited for the next step'),
     'off-mount':     (off_mount,   'on',    'new',    'set up, but the phone entries are'),
     'off-not-set':   (off_not_set, 'nokey', 'new',    'did not start: user key not found'),
     'off-test':      (off_test,    'on',    'new',    'test-7713: the phone got it'),
@@ -95,6 +103,10 @@ VARIANTS = {
     'off-own-uid':   (off_own_uid, None,    'new',    'set up: the entries are not as wanted'),
 }
 SWITCHED = ('switch', 'off-delete', 'off-own-uid')
+LOST = ('key-lost', 'off-resolve')
+# Two held orders, one after the other, for LOST.
+LATER = {name: ('prod', 'localcoop', 0, ('7709', held), ('live', HELD), True) for name in ('first', 'second')}
+LATER_IDS = {name: '00000000-0000-4000-8000-%012d' % (122900 + n) for n, name in enumerate(LATER)}
 
 # ---------------------------------------------------------------- files and containers
 def before_rev():
@@ -110,6 +122,12 @@ def prepare(v, work, settings, files_of):
         text = f.read()
     for old in ('for: 3m', 'for: 5m', 'for: 15m'):   # how long a probe must be down is not what is proved here
         text = text.replace(old, 'for: 0s')
+    if v in LOST:   # a 2 minute window and a 10 minute step for held orders, so that a quiet spell takes minutes, not hours
+        rule = work + '/grafana/provisioning/alerting/local-held-order-alerts.yaml'
+        with open(rule) as f:
+            held_text = f.read()
+        H.write(rule, H.cut(H.cut(held_text, '{ from: 5400, to: 0 }', '{ from: 120, to: 0 }'), '[90m]', '[2m]'))
+        text = H.cut(text, H.LIVE_SLOT, H.LIVE_SLOT.replace('1h', '10m'))
     H.write(live, text)
     H.write(os.path.join(work, PUSH), files[PUSH])
     H.write(os.path.join(work, FLEET), files[FLEET])
@@ -262,6 +280,45 @@ def run_batch(batch, base, net, results):
     for v in batch:
         results[v] = judge(v, works[v], net, up[v] and H.running(D.name_of(v, 'grafana')))
 
+def lost_key(batch, base, net, results):
+    """First order: mail and phone. The key stops working. The order leaves. A second order: its mail must not wait."""
+    H.clean(net)
+    H.d('network', 'create', '--internal', net)
+    loki = D.start_shared(base, net, set())
+    works = {}
+    for v in batch:
+        works[v] = os.path.join(base, v)
+        os.makedirs(works[v], exist_ok=True)
+        os.chmod(works[v], 0o755)
+        text = prepare(v, works[v], 'on', 'new')
+        hosts = D.start_stand_ins(v, works[v], net)
+        start_mail(v, works[v], net)
+        start_grafana(v, works[v], net, text, hosts)
+    up = {v: D.wait_up(v, net) for v in batch}
+    start = time.time()
+    H.push(loki, ['first'], cases=LATER, ids=LATER_IDS)
+    print('batch', batch, ': first held order pushed, waiting 150 s')
+    time.sleep(150)
+
+    def mailed(v, name):
+        return any(LATER_IDS[name] in m['text'] + m['html'] for m in H.mails(v, net))
+
+    bad = {v: [] if up[v] else ['grafana did not start'] for v in batch}
+    for v in batch:
+        if bad[v]: continue
+        if not mailed(v, 'first'): bad[v].append('the first order was never mailed, so nothing is proved')
+        if not any(m.get('accepted') and LATER_IDS['first'] in m.get('message', '') for m in D.received(works[v], 'person')):
+            bad[v].append('the first order never reached the phone, so nothing is proved')
+        H.write(works[v] + '/out/refuse', 'the key stops working\n')
+    print('batch', batch, ': the key stops working; waiting until 780 s after the first order')
+    time.sleep(max(0, start + 780 - time.time()))
+    H.push(loki, ['second'], cases=LATER, ids=LATER_IDS)
+    print('batch', batch, ': second held order pushed, waiting 150 s')
+    time.sleep(150)
+    for v in batch:
+        if not bad[v] and not mailed(v, 'second'): bad[v].append('the second order waited for the next step')
+        results[v] = (bad[v], [])
+
 def switched(v, base, net, results):
     """One database: off, on, off, as the README does it."""
     H.clean(net)
@@ -304,11 +361,16 @@ def main():
     net, results = TAG + '-net', {}
     print('repo', REPO, '| work', base)
     try:
-        normal = [v for v in names if v not in SWITCHED]
+        normal = [v for v in names if v not in SWITCHED + LOST]
         for n in range(0, len(normal), a.batch):
             top = os.path.join(base, str(n))
             os.makedirs(top); os.chmod(top, 0o755)
             run_batch(normal[n:n + a.batch], top, net, results)
+        lost = [v for v in names if v in LOST]
+        if lost:
+            top = os.path.join(base, 'lost-run')
+            os.makedirs(top); os.chmod(top, 0o755)
+            lost_key(lost, top, net, results)
         for v in [v for v in names if v in SWITCHED]:
             top = os.path.join(base, v + '-run')
             os.makedirs(top); os.chmod(top, 0o755)
