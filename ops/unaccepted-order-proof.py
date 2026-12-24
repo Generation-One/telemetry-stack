@@ -127,7 +127,7 @@ VARIANTS = {
     'off-match-short':   (off_match_short,  'on',      'none',   'none: the person got 1 message(s), wanted 0'),
     'off-tenant-query':  (off_tenant_query, 'on',      'none',   'none: our chat heard of another restaurant'),
     'off-tenant-route':  (off_tenant_route, 'on',      'lost',   'lost-loki: the person was told of the failing rule'),
-    'off-stand-in':      (off_stand_in,     'off',     'one',    'grafana did not start'),
+    'off-stand-in':      (off_stand_in,     'off',     'one',    'grafana did not start: the routes are refused'),
     'off-way-back-file': (off_way_back,     'on',      'back',   'still there'),
 }
 
@@ -224,11 +224,15 @@ def starved(v):
     return p.stdout.strip() == 'true'
 
 def not_up(v, why):
-    """A Grafana that did not come up. Slow (still running, silent) or killed for memory says nothing either way: NOT RUN,
-    as #19's duty-person-proof.py decides it. Only a Grafana that stopped by itself is a result (off-stand-in needs that)."""
+    """A Grafana that did not come up. Only one that stopped because it refused the routes is a result (off-stand-in needs
+    it); slow (still running, silent), killed for memory or stopped for any other reason says nothing either way: NOT RUN, as
+    #19's duty-person-proof.py decides it. The whole log is read: Grafana does not name the missing contact point."""
     if H.running(D.name_of(v, 'grafana')): return ['NOT RUN: Grafana did not answer in 600 s (a slow box)']
     if starved(v): return ['NOT RUN: Grafana was killed for memory']
-    return ['grafana did not start %s: %s' % (why, D.said(D.name_of(v, 'grafana'))[-600:])]
+    log = D.said(D.name_of(v, 'grafana'))
+    if 'alerting.notifications.routes.invalidFormat' in log:
+        return ['grafana did not start: the routes are refused %s: %s' % (why, log[-600:])]
+    return ['NOT RUN: grafana did not start %s, for another reason: %s' % (why, log[-600:])]
 
 def count(bad, case, got, want):
     if len(got) != want: bad.append('%s: the person got %d message(s), wanted %d' % (case, len(got), want))
