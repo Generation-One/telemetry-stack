@@ -711,13 +711,18 @@ def timed(batch, base, net, results):
         works[v] = os.path.join(base, v)
         os.makedirs(works[v], exist_ok=True)
         os.chmod(works[v], 0o755)
-        # opening: Eat Me opens 9 minutes from now
-        text = prepare(v, works[v], 'on', 'new', shortened=scenario != 'timing', hours=(9, 200) if scenario == 'opening' else None)
+        # opening: Eat Me opens 10 minutes from now (whole minutes, so 9 to 10)
+        text = prepare(v, works[v], 'on', 'new', shortened=scenario != 'timing', hours=(10, 200) if scenario == 'opening' else None)
         start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
-    up = {v: wait_up(v, net) for v in batch}
+    up, first = {}, None
+    for v in batch:
+        up[v] = wait_up(v, net)
+        first = first or time.time()
     push(loki, lines(which))
     ready = time.time()
-    early_at, late_at = (ready + 720, ready + 1200) if scenario == 'timing' else (started + 480, started + 990)
+    # timing: nothing can be 15 minutes old before the first Grafana has been up that long. opening: Eat Me opens 9 to 10
+    # minutes after the start, and a muted alert is sent at its group's next step, up to 5 minutes after that.
+    early_at, late_at = (first + 780, ready + 1200) if scenario == 'timing' else (started + 480, started + 1050)
     print('batch', batch, ': first look in %d s' % max(0, early_at - time.time()))
     time.sleep(max(0, early_at - time.time()))
     early = {v: set(rings(works[v])) for v in batch}
@@ -786,7 +791,7 @@ def phases(v, base, net, results):
             make('on', 'new')
             if contact_types(v, net) != ['pushover', 'webhook']: bad.append('set up: the entries are %s' % contact_types(v, net))
             set_probes(base, {'eat-me', 'sign-in-fleet'})
-            time.sleep(200)
+            time.sleep(420)   # the ringing group steps every 5 minutes
             address = PROBES['sign-in-fleet'][1]
             if not any(address in m.get('message', '') for m in rings(work).get('down', [])): bad.append('set up: a new outage did not ring')
             if not heard(chat(work), NA, address): bad.append('set up: our chat did not hear of it')
