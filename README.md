@@ -391,10 +391,10 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 
 | Alert | The person | Why |
 |---|---|---|
-| "Not answering": Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet, the move-day test address | **rings** through quiet hours until acknowledged; again every 2 hours while it lasts | without it an order cannot be placed, paid for, cooked or delivered |
+| "Not answering": Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet, the move-day test address | **rings** through quiet hours, every minute until acknowledged (Pushover stops after 50 minutes); again every 2 hours while it lasts | without it an order cannot be placed, paid for, cooked or delivered |
 | "Not answering" with no address (the alert server cannot read its own probes) | **rings** | nothing is being watched |
 | The alert server itself down (sent by the watcher, not by Grafana) | **rings** | no other alert can be sent |
-| Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message, once a day while it lasts | can wait; an order with no courier already goes to the fleet's duty person |
+| Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message (at most one an hour for each alert, and once a day while it lasts) | can wait; an order with no courier already goes to the fleet's duty person |
 | Test servers (`env=test`) and the demo fleet | nothing | |
 
 - The list of what rings is two routes in `local-live-alerts.yaml`. **A new probe or a new rule does not ring until it is named there.** When a second restaurant or fleet trades, add its address and its sign-in.
@@ -421,7 +421,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 3. Put the two files on the alert server, add the `.env` line, run the same command, and check the log says `duty person: ON`.
 4. On the watcher's server run `sudo bash install.sh` in `watch-observability/` (it makes the two files, empty), then write the two values into them. No restart.
 5. **Switch the person on after the move, not before:** the move takes servers on the ringing list down on purpose.
-6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both look real.
+6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both look real. Test with a new alert, not with one that was already firing.
    - Through Grafana: move the test address aside (step "one alert, seen arriving" of the move guide, or move `alert-sink/www/test-ok` away and back).
    - From the watcher, on its server (tells only the person, because the temporary folder has no chat address):
      ```bash

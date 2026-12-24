@@ -193,7 +193,7 @@ policies:
         continue: true
         group_by: ['alertname', 'instance']
         group_wait: 30s
-        group_interval: 5m
+        group_interval: 1h
         repeat_interval: 24h
         routes:
           # 1. "Not answering" for what an order needs: Eat Me's server, the delivery company, the restaurants' co-op
@@ -203,7 +203,8 @@ policies:
             object_matchers:
               - ['alertname', '=', 'Local service not answering']
               - ['instance', '=~', 'https://(local\.eatmeimfamous\.com|fleet\.the-local\.one|merchant-mt\.generation\.one|noc\.generation\.one|osrm\.mt\.generation\.one)/.*|https://(apt2\.the-local\.one|fogbox-cmt\.generation\.one)/debug/(healthz|ready)|http://alert-sink:8080/test-ok']
-            group_by: ['alertname']
+            # One group per address: when one of two broken things comes back, a shared group would ring again.
+            group_by: ['alertname', 'instance']
             group_wait: 30s
             group_interval: 5m
             repeat_interval: 2h

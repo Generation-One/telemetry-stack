@@ -136,7 +136,7 @@ if [ "$code" = 200 ]; then
     fi
   fi
   # a short blip that never alerted must not backdate a later outage
-  if [ "$alerted" = 0 ] && [ "$told" = 0 ]; then since=; fi
+  if [ "$alerted" = 0 ]; then since=; fi
 else
   result=FAIL
   [ "$fails" -lt 1000 ] && fails=$((fails + 1))
@@ -150,7 +150,7 @@ else
       log "alert could not be posted: will retry next run"
     fi
   fi
-  # Not told yet, or AGAIN runs (2 hours) since the outage reached NEED: ringing stops by itself after an hour. The same
+  # Not told yet, or AGAIN runs (2 hours) since the outage reached NEED: ringing stops by itself within the hour. The same
   # sum tells them of a new outage when the "it is back" message of the last one never got through.
   if [ "$fails" -ge "$NEED" ] && { [ "$told" = 0 ] || [ $(((fails - NEED) % AGAIN)) = 0 ]; } && person_set; then
     if tell "Local: ACT NOW, the alert server is down" \
