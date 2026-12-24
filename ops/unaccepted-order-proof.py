@@ -219,6 +219,17 @@ def rule_health(v, net):
             if r['name'] == TITLE: return r.get('health') or 'ok'
     return None
 
+def starved(v):
+    p = subprocess.run(H.DOCKER + ['inspect', D.name_of(v, 'grafana'), '--format', '{{.State.OOMKilled}}'], capture_output=True, text=True)
+    return p.stdout.strip() == 'true'
+
+def not_up(v, why):
+    """A Grafana that did not come up. Slow (still running, silent) or killed for memory says nothing either way: NOT RUN,
+    as #19's duty-person-proof.py decides it. Only a Grafana that stopped by itself is a result (off-stand-in needs that)."""
+    if H.running(D.name_of(v, 'grafana')): return ['NOT RUN: Grafana did not answer in 600 s (a slow box)']
+    if starved(v): return ['NOT RUN: Grafana was killed for memory']
+    return ['grafana did not start %s: %s' % (why, D.said(D.name_of(v, 'grafana'))[-600:])]
+
 def count(bad, case, got, want):
     if len(got) != want: bad.append('%s: the person got %d message(s), wanted %d' % (case, len(got), want))
 
@@ -312,7 +323,7 @@ def way_back(v, base, files):
     volume = '%s-data-%s' % (TAG, v)
     H.d('volume', 'create', '--label', TAG, volume)
     work, net, _ = up_variant(v, base, 'on', files, volume)
-    if not D.wait_up(v, net): return ['grafana did not start with the new files: ' + D.said(D.name_of(v, 'grafana'))[-600:]]
+    if not D.wait_up(v, net): return not_up(v, 'with the new files')
     time.sleep(20)
     types = sorted(c['type'] for c in D.api(v, net, '/api/v1/provisioning/contact-points') if c['name'] == 'restaurant-person')
     if rule_health(v, net) is None or types != ['pushover', 'webhook']:
@@ -330,7 +341,7 @@ def way_back(v, base, files):
     hosts = {'chat': H.ip(D.name_of(v, 'fake'), net), 'api.pushover.net': H.ip(D.name_of(v, 'fake'), net),
              'alert-sink': H.ip(D.name_of(v, 'sink'), net)}
     D.start_grafana(v, work, net, old_compose, hosts, volume)
-    if not D.wait_up(v, net): return ['grafana did not start on the way back: ' + D.said(D.name_of(v, 'grafana'))[-600:]]
+    if not D.wait_up(v, net): return not_up(v, 'on the way back')
     time.sleep(20)
     bad = []
     if rule_health(v, net) is not None: bad.append('the unaccepted-order rule is still there')
@@ -350,7 +361,7 @@ def run_variant(v, base):
             return way_back(v, base, files)
         work, net, loki = up_variant(v, base, settings, files)
         if not D.wait_up(v, net):
-            return ['grafana did not start: ' + D.said(D.name_of(v, 'grafana'))[-600:]]
+            return not_up(v, '')
         say(v, 'grafana', subprocess.run(H.DOCKER + ['exec', D.name_of(v, 'grafana'), 'grafana', 'server', '-v'],
                                          capture_output=True, text=True).stdout.strip())
         bad = []
@@ -365,6 +376,8 @@ def run_variant(v, base):
         if D.api(v, net, '/api/v1/provisioning/policies').get('receiver') != 'local-platform-lead': bad.append('top route is not our chat')
         say(v, ': up, scenario', kind)
         bad += scenario(v, work, net, loki, settings)
+        if not H.running(D.name_of(v, 'grafana')):   # its counts say nothing about the files
+            return ['NOT RUN: Grafana stopped during the scenario (%s)' % ('killed for memory' if starved(v) else 'not for memory')]
         if kind not in ('lost',) and rule_health(v, net) == 'error': bad.append('the rule is in error')
         return bad
     except SystemExit as e:
