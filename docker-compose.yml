@@ -69,6 +69,25 @@ services:
         else
           echo "duty person: ON"
         fi
+        # One line of what to do next, written at set-up with the person's name. Characters that would be read as part of a
+        # template or a variable are dropped. Missing: the message says so, and so does this log.
+        next_file="$$secrets/duty-person-next"
+        next=""
+        if [ -f "$$next_file" ] && [ -r "$$next_file" ]; then
+          next="$$(tr '\n\t' '  ' < "$$next_file" | tr -d '\r{}<>&$$' | sed 's/^ *//; s/ *$$//' | cut -c1-160)"
+        fi
+        if [ -z "$$next" ]; then
+          echo "duty person: next step NOT WRITTEN (secrets/duty-person-next)"
+          next="(no next step was written at set-up: tell Local)"
+        fi
+        export DUTY_PERSON_NEXT="$$next"
+        # Opening hours: the first line of the file in place says what they are.
+        hours="$$(sed -n '1s/^# hours: //p' /etc/grafana/provisioning/alerting/local-opening-hours.yaml 2>/dev/null)"
+        if [ -z "$$hours" ] || [ "$$hours" = "NOT SET" ]; then
+          echo "duty person: opening hours NOT SET, rung at any hour"
+        else
+          echo "duty person: opening hours $$hours"
+        fi
         export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"
         exec /run.sh
     ports:
@@ -82,6 +101,13 @@ services:
       - type: bind
         source: ${DUTY_PERSON_CONTACTS:-./grafana/provisioning/alerting/local-duty-person.yaml}
         target: /etc/grafana/provisioning/alerting/local-duty-person.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      # Eat Me's opening hours, when the server has its own file (ops/write-opening-hours.py).
+      - type: bind
+        source: ${DUTY_PERSON_HOURS:-./grafana/provisioning/alerting/local-opening-hours.yaml}
+        target: /etc/grafana/provisioning/alerting/local-opening-hours.yaml
         read_only: true
         bind:
           create_host_path: false

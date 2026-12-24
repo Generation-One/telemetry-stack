@@ -172,30 +172,6 @@ contactPoints:
           url: $__file{/etc/grafana/provisioning/secrets/local-live-alerts-webhook-url}
           httpMethod: POST
 
-  # A PERSON AS SECOND RECEIVER (T-1224; README, "A person as second receiver"). Which alert goes to which of the two is in
-  # the policy below: "wake" rings through the phone's quiet hours, "quiet" does not. What is written HERE is only a
-  # stand-in: it goes to alert-sink, which logs one line. It is in this file, beside the routes that name it, so that
-  # copying this file alone to the server can never stop Grafana. The person's own way (grafana/duty-person/pushover.yaml)
-  # ADDS a second entry under each name when the server's .env says so.
-  - orgId: 1
-    name: local-duty-person-wake
-    receivers:
-      - uid: local-duty-person-wake
-        type: webhook
-        disableResolveMessage: false
-        settings:
-          url: http://alert-sink:8080/cgi-bin/duty-person
-          httpMethod: POST
-  - orgId: 1
-    name: local-duty-person-quiet
-    receivers:
-      - uid: local-duty-person-quiet
-        type: webhook
-        disableResolveMessage: false
-        settings:
-          url: http://alert-sink:8080/cgi-bin/duty-person
-          httpMethod: POST
-
 policies:
   - orgId: 1
     # The top route is our own alert chat (T-1223): with mail switched on, a rule that matches no route below (one made
@@ -203,47 +179,6 @@ policies:
     receiver: local-platform-lead
     group_by: ['grafana_folder', 'alertname']
     routes:
-      # A PERSON AS SECOND RECEIVER (T-1224; contact points above). "continue: true", so the chat
-      # routes below still take the same alert. THIS ROUTE MAY ONLY MATCH team=local-platform: an alert that matched
-      # only here would no longer fall to the top route, so our chat would lose it.
-      # Test servers (env=test) and the demo fleet never reach the person.
-      # Everything live is "quiet", once a day while it lasts. The two routes inside are what WAKES them, and they are
-      # a list of what may wake, not of what may not: a new probe or a new rule is quiet until it is named here.
-      - receiver: local-duty-person-quiet
-        object_matchers:
-          - ['team', '=', 'local-platform']
-          - ['env', '!=', 'test']
-          - ['service_tenant_name', '!=', 'demo']
-        continue: true
-        group_by: ['alertname']
-        group_wait: 30s
-        # The same step as our chat: with a longer one, an alert that starts and ends between two messages would reach
-        # the person only as "over".
-        group_interval: 5m
-        repeat_interval: 24h
-        routes:
-          # 1. "Not answering" for what an order needs: Eat Me's server, the delivery company, the restaurants' co-op
-          # (payment results pass through it), the network centre (payments), the route server, the sign-in servers of
-          # Eat Me's kitchen and of the fleet, and the deliberate test address. README has the table and the reasons.
-          - receiver: local-duty-person-wake
-            object_matchers:
-              - ['alertname', '=', 'Local service not answering']
-              - ['instance', '=~', 'https://(local\.eatmeimfamous\.com|fleet\.the-local\.one|merchant-mt\.generation\.one|noc\.generation\.one|osrm\.mt\.generation\.one)/.*|https://(apt2\.the-local\.one|fogbox-cmt\.generation\.one)/debug/(healthz|ready)|http://alert-sink:8080/test-ok']
-            # One ring per server ("box"). Not per address: when Grafana loses its probes, every address it knows goes
-            # to "not answering" at once. Not one for all: a server coming back would ring again for another.
-            group_by: ['alertname', 'box']
-            group_wait: 30s
-            group_interval: 5m
-            repeat_interval: 2h
-          # 2. The watching itself is blind (Prometheus not answering the rule): the alert carries no address.
-          - receiver: local-duty-person-wake
-            object_matchers:
-              - ['alertname', '=', 'Local service not answering']
-              - ['instance', '=', '']
-            group_by: ['alertname']
-            group_wait: 30s
-            group_interval: 5m
-            repeat_interval: 2h
       # Orders with no courier (T-1224, rule in local-courier-alerts.yaml). Its own team label, so no held-order route can
       # catch it. Our alert chat hears of the same line through the 77xx Critical rule, so these carry only the fleet's message.
       # BOTH ROUTES NAME WHOM THEY SERVE. Anything else with this team label (the demo fleet, another fleet, or the rule
