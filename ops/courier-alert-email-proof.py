@@ -33,7 +33,6 @@ H.SCOPE['7713'] = H.SCOPE['7708']
 # ---------------------------------------------------------------- the made-up lines
 T7713 = ('DSP_ORDER_NO_COURIER_TO_ASK (7713): Order {id}: no free courier in reach, so no offer can go out; the DSP looks again every '
          'minute. Phone a courier and send the offer by hand, or end the order (no offer since 2026-01-01T00:00:00.0000000Z, alert after 300 s).')
-REASON = {'7708': 'were missed or declined', '7713': 'No free courier is in reach'}
 
 def line(code):
     text = H.T7708 if code == '7708' else T7713
@@ -42,6 +41,7 @@ def line(code):
 # name: (env, tenant, age in minutes, (code, text), who gets the fleet email, does our chat hear of it)
 CASES = {
     'live-7708':       ('prod', 'localcoop', 0,  line('7708'), 'live', True),
+    'live-changed':    ('prod', 'localcoop', 8,  line('7713'), 'live', True),   # the same order as live-7708, before it
     'live-7713':       ('prod', 'localcoop', 0,  line('7713'), 'live', True),
     'live-7708-8min':  ('prod', 'localcoop', 8,  line('7708'), 'live', True),
     'live-7713-8min':  ('prod', 'localcoop', 8,  line('7713'), 'live', True),
@@ -57,6 +57,7 @@ LATER = {
     'second': ('prod', 'localcoop', 0, line('7708'), 'live', True),
 }
 IDS = {name: '00000000-0000-4000-8000-%012d' % (122500 + n) for n, name in enumerate(CASES)}
+IDS['live-changed'] = IDS['live-7708']   # one order that went from 7713 to 7708: it must be listed once
 LATER_IDS = {name: '00000000-0000-4000-8000-%012d' % (122600 + n) for n, name in enumerate(LATER)}
 
 # ---------------------------------------------------------------- the variants
@@ -74,6 +75,7 @@ def off_window(f):
     f[COURIER] = H.cut(f[COURIER], '[12m]', '[5m]'); f[H.CRIT] = H.cut(f[H.CRIT], '[12m]', '[5m]')
 def off_semicolon(f):
     f[COURIER] = H.cut(H.cut(f[COURIER], "{HELD_ORDER_EMAIL_LIVE};'", "{HELD_ORDER_EMAIL_LIVE}'"), "{HELD_ORDER_EMAIL_TEST};'", "{HELD_ORDER_EMAIL_TEST}'")
+def off_one_per_order(f): f[COURIER] = H.cut(f[COURIER], 'order_id) (count_over_time(', 'order_id, alert_code) (count_over_time(')
 def off_way_back(f): f[WAYBACK] = H.cut(f[WAYBACK], 'deleteRules:', 'ignored:').split('ignored:')[0]
 
 # name: (change, settings, mode, words a switch-off must be red with)
@@ -89,6 +91,7 @@ VARIANTS = {
     'off-both-fleet':        (off_both_fleet,  'full',       'normal', 'demo-7713: fleet email'),
     'off-route-fleet':       (off_route_fleet, 'full',       'broken', 'unexpected email'),
     'off-window':            (off_window,      'full',       'normal', 'live-7713-8min'),
+    'off-one-per-order':     (off_one_per_order, 'full',     'normal', 'listed 2 times'),
     'off-address-semicolon': (off_semicolon,   'no-address', 'nomail', 'did not start'),
     'off-way-back-file':     (off_way_back,    'full',       'back',   'still there'),
 }
@@ -131,7 +134,7 @@ def judge(v, base, net, up):
     fleet_in_chat = [a for a in chat if a['labels'].get('team') == 'fleet-courier']
     if mode == 'broken' and not fleet_in_chat: bad.append('our chat did not hear that the courier rule fails')
     if mode != 'broken' and fleet_in_chat: bad.append('a fleet-courier alert reached our chat')
-    for case, (env, tenant, age, (code, _), want, want_chat) in CASES.items():
+    for case, (env, tenant, age, _line, want, want_chat) in CASES.items():
         i = IDS[case]
         if mode != 'normal': want = None
         mine = [m for m in got if i in m['text'] or i in m['html']]
@@ -147,8 +150,8 @@ def judge(v, base, net, up):
             if m['subject'].startswith('TEST') != (want == 'test'): bad.append('%s: wrong subject %r' % (case, m['subject']))
             link = '%s/#/orders/%s' % (H.LINK[tenant], i)
             if link not in m['text'] and link not in m['html']: bad.append('%s: the link %s is not in the email' % (case, link))
-            at = m['text'].find(i)
-            if REASON[code] not in ' '.join(m['text'][at:at + 300].split()): bad.append('%s: the reason for %s does not follow the order number' % (case, code))
+            times = m['text'].count('/orders/' + i)
+            if times != 1: bad.append('%s: the order is listed %d times' % (case, times))
             if 'DSP_ORDER' in m['text'] + m['html']: bad.append('%s: the log line is in the email' % case)
     other = [m['subject'] for m in got if SUBJECT not in m['subject']]
     if other: bad.append('unexpected email of another kind: %s' % other[:3])

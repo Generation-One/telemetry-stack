@@ -10,6 +10,9 @@
 # in the query below and in the live route (local-live-alerts.yaml). When another live fleet joins, add it in both, with its
 # screen address in "order_link" (README: "Orders with no courier").
 #
+# ONE ENTRY PER ORDER, whichever of the two lines it was: an order can go from one case to the other within 12 minutes, and
+# grouping by the code as well would list it twice.
+#
 # HOW THE PERSON IS REACHED is only the "contactPoints:" block at the end of this file. To change it, change "type" and
 # "settings" there and keep "name" and "uid": the rule and the routes stay (README: "Changing how the person is reached").
 #
@@ -36,7 +39,7 @@ groups:
               datasource: { type: loki, uid: P8E80F9AEF21F6940 }
               queryType: instant
               editorMode: code
-              expr: 'label_replace(sum by (deployment_environment_name, service_tenant_name, order_id, alert_code) (count_over_time({service_name="dsp"} |~ `DSP_ORDER_REOFFER_CAP_REACHED \(7708\)|DSP_ORDER_NO_COURIER_TO_ASK \(7713\)` | severity_text="Fatal" | deployment_environment_name="dev" or service_tenant_name="localcoop" | regexp `(?:DSP_ORDER_REOFFER_CAP_REACHED|DSP_ORDER_NO_COURIER_TO_ASK) \((?P<alert_code>7708|7713)\): Order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):` [12m])), "env", "test", "deployment_environment_name", "dev")'
+              expr: 'label_replace(sum by (deployment_environment_name, service_tenant_name, order_id) (count_over_time({service_name="dsp"} |~ `DSP_ORDER_REOFFER_CAP_REACHED \(7708\)|DSP_ORDER_NO_COURIER_TO_ASK \(7713\)` | severity_text="Fatal" | deployment_environment_name="dev" or service_tenant_name="localcoop" | regexp `(?:DSP_ORDER_REOFFER_CAP_REACHED|DSP_ORDER_NO_COURIER_TO_ASK) \((?P<alert_code>7708|7713)\): Order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):` [12m])), "env", "test", "deployment_environment_name", "dev")'
           - refId: B
             datasourceUid: __expr__
             model:
@@ -64,7 +67,6 @@ groups:
           alert: courier-waiting
         annotations:
           summary: '{{ if index $labels "order_id" }}An order has no courier: order {{ index $labels "order_id" }}{{ else }}The courier alert itself is failing: its query to Loki did not run{{ end }}'
-          reason: '{{ if eq (index $labels "alert_code") "7713" }}No free courier is in reach, so no offer can go out. The system keeps looking every minute.{{ else }}The offers sent for it were missed or declined. No more go out by themselves: a person has to send the next one.{{ end }}'
           # The fleet's own screen, per tenant, as in local-held-order-alerts.yaml.
           order_link: '{{ if index $labels "order_id" }}{{ $t := index $labels "service_tenant_name" }}https://{{ if eq $t "localcoop" }}fleet.the-local.one/ops{{ else if eq $t "dev1a" }}dev1a.generation.one/dsp/ops{{ else if eq $t "dev1b" }}dev1b.generation.one/dsp/ops{{ else if eq $t "demo" }}demo-dsp.the-local.one/ops{{ else }}red-fleet.the-local.one/ops{{ end }}/#/orders/{{ index $labels "order_id" }}{{ end }}'
           description: 'An order with no courier (7708 or 7713) is sent to the fleet''s duty person; our alert chat gets the same line through the 77xx Critical rule.'
@@ -85,16 +87,17 @@ contactPoints:
             These orders have no courier and need you now:
             {{ range .Alerts.Firing }}
             Order number: {{ .Labels.order_id }}
-            {{ .Annotations.reason }}
             Open it on your fleet's screen: {{ .Annotations.order_link }}
             {{ end }}
+            Either no free courier is in reach, or the offers sent were missed or declined. Do not wait for the system.
+
             What to do for each order:
             1. Open the order, reload the page and check it is the right one. If it has a courier or has ended, leave it.
             2. Phone a courier who can take it. Ask them to open their app and be Available.
             3. Press Send Driver Offer, choose them and press Send Offer. They have 30 seconds to accept: stay on the phone until they have.
             4. If no courier can take it: open the Advanced tab, under Order Status set New Status to Ended, type a reason, press Apply, read the warning and press Confirm. The delivery is cancelled and the customer is refunded.
             To give up on one of these orders, use step 4, not the Cancel Order button.
-            This list has every order still waiting. A new one reaches you within about 5 minutes, and the list comes again every 30 minutes. An order you have just dealt with can still be on it for about 12 minutes.
+            This lists all the orders flagged right now, not only the newest. A new one reaches you within about 5 minutes, and the list comes again every 30 minutes. An order you have just dealt with can still be on it for about 12 minutes.
 
   - orgId: 1
     name: fleet-courier-test
@@ -111,13 +114,14 @@ contactPoints:
             These orders have no courier:
             {{ range .Alerts.Firing }}
             Order number: {{ .Labels.order_id }}
-            {{ .Annotations.reason }}
             Open it on the test fleet's screen: {{ .Annotations.order_link }}
             {{ end }}
+            Either no free courier is in reach, or the offers sent were missed or declined. Do not wait for the system.
+
             What to do for each order:
             1. Open the order, reload the page and check it is the right one. If it has a courier or has ended, leave it.
             2. Phone a courier who can take it. Ask them to open their app and be Available.
             3. Press Send Driver Offer, choose them and press Send Offer. They have 30 seconds to accept: stay on the phone until they have.
             4. If no courier can take it: open the Advanced tab, under Order Status set New Status to Ended, type a reason, press Apply, read the warning and press Confirm. The delivery is cancelled and the customer is refunded.
             To give up on one of these orders, use step 4, not the Cancel Order button.
-            This list has every test order still waiting. A new list comes at most once an hour, and again once a day.
+            This lists all the test orders flagged right now. A new list comes at most once an hour, and again once a day.
