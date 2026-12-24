@@ -411,7 +411,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | Our Pushover application token | `duty-person-sender` | `duty-person-sender` |
 | The switch, last | `.env`: `DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml` | `sudo bash install.sh` again, with both files filled |
 
-- **After changing a value** on the alert server: `sudo docker restart grafana` (they are read at start). The watcher reads its two at every run.
+- **After changing a value:** check the pair first (step 3 above), then on the alert server `sudo docker restart grafana` (they are read at start). The watcher reads its two at every run.
 - **Without the `.env` line** the person's copy of each alert goes only to `alert-sink`, which logs one line and keeps none of the text. Grafana's log says `duty person: OFF`. With the line, Pushover is added beside that stand-in.
 - **The stand-in contact points are in `local-live-alerts.yaml`,** with the routes that name them, so copying that file alone cannot stop Grafana. `local-duty-person.yaml` only takes the person's entries out when they are not set up.
 - **With the line but a file missing or blank,** Grafana starts and our chat is told as before; the log says `duty person: NOT REACHED`, and Pushover refuses each try (it still receives the alert's title and text).
@@ -424,10 +424,21 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 
 1. **A yes for Pushover** (a new outside company that gets alert text), a person, and a Pushover application of ours (free; the person pays for their app once).
 2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin, and its step 3 checks that pin against the running server first). On the alert server copy `docker-compose.yml`, the whole of `grafana/provisioning/alerting/`, `grafana/duty-person/` and `alert-sink/www/cgi-bin/duty-person` (executable), then `sudo docker compose up -d --no-deps --pull never grafana`. The log says `duty person: OFF` and everything else is as before. It needs no person and no yes.
-3. Put the two files on the alert server, add the `.env` line, run the same command, and check the log says `duty person: ON`.
-4. On the watcher's server copy the new `watch-observability/` folder, run `sudo bash install.sh` in it (it makes the two files, empty, and says `duty person: OFF`), write the two values into them, and run it again: it says `duty person: ON`. With either file empty the watcher's unit is as it was before.
+3. Put the two files on the alert server and **check the pair with Pushover before anything uses it** (no message is sent):
+   ```bash
+   sudo bash -c 'cd /opt/telemetry-stack/grafana/provisioning/secrets
+     ans=$(printf "data-urlencode = \"user=%s\"\ndata-urlencode = \"token=%s\"\n" "$(tr -d "[:space:]" < duty-person-to)" "$(tr -d "[:space:]" < duty-person-sender)" |
+       curl -sS -m 30 -K - https://api.pushover.net/1/users/validate.json)
+     case "$ans" in
+       *"\"status\":1"*) echo "PASS: Pushover accepts this key and token" ;;
+       *) echo "STOP: not accepted. Pushover said: ${ans:-nothing}"; exit 1 ;;
+     esac'
+   ```
+   `STOP`: go no further; the reason is in the line on your screen. Never switch on with a key that was not accepted or a file missing: each send Pushover refuses counts against the server's address, and it blocks an address that keeps sending them.
+   `PASS`: add the `.env` line, run the same command as in step 2, and check the log says `duty person: ON`.
+4. On the watcher's server copy the new `watch-observability/` folder, run `sudo bash install.sh` in it (it makes the two files, empty, and says `duty person: OFF`), write the two values into them, check them as in step 3 (with `cd /etc/watch-observability`), and run it again: it says `duty person: ON`. With either file empty the watcher's unit is as it was before.
 5. **Do steps 3 and 4 once the moved servers are up, not before** (the move takes servers on the ringing list down on purpose).
-6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both look real. Look at what is firing before you switch on: all of it may reach them at once. Test with a new alert.
+6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both look real. Look at what is firing before you switch on: all of it may reach them at once. Test with a new alert. After the first one, `sudo docker logs grafana 2>&1 | grep -i pushover` shows no error.
    - Through Grafana: move the test address aside (step "one alert, seen arriving" of the move guide, or move `alert-sink/www/test-ok` away and back; the test address is watched only once the move-day list is in `prometheus.yml`).
    - From the watcher, on its server (tells only the person, because the temporary folder has no chat address):
      ```bash
@@ -445,6 +456,9 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 - **The way to the person broken** (a wrong or withdrawn key, Pushover down, the phone off or the app signed out): it shows only in Grafana's log and the watcher's journal. Nothing watches it, so see one arrive again now and then. Our chat is still told while the Arc host is up.
 - **An alert server that answers but cannot send** (its way out, its names or Grafana's sending broken): the watcher only asks whether it answers, from outside, so it says nothing is wrong. Seeing an alert arrive now and then is the only check.
 - **Logs that stop arriving:** the Critical rules then say nothing (the rule for that is paused until after the move).
+- **The alert server's address blocked by Pushover:** it blocks for a while an address that sends many refused requests within a few minutes, and keeps it blocked while they go on (pushover.net/api, read 24 Dec). A wrong key, or the `.env` line with a file missing, does that; step 3's check is there to prevent it.
+- **Pushover's free limit,** 10,000 messages a month for the account that owns our application: over it, nothing arrives.
+- **One of the two files deleted on the watcher's server** (not emptied) while the person is set up there: systemd then refuses to start the watcher at all, so our chat loses its "alert server down" message too (the heartbeat rule says the watcher is quiet). Empty them, never delete them.
 - **One person.** If they do not acknowledge, nobody else is rung.
 - **One false ring to expect:** the watcher rings if its own server cannot reach the alert server for about 15 minutes, though both are fine.
 
@@ -454,7 +468,7 @@ For Grafana's alerts: write `grafana/duty-person/<way>.yaml` with the same two c
 
 ### Way back
 
-- **The person only:** take the line out of `.env`, `sudo docker compose up -d --no-deps --pull never grafana`; on the watcher's server empty the two files and run `sudo bash install.sh` again.
+- **The person only:** take the line out of `.env`, `sudo docker compose up -d --no-deps --pull never grafana`; on the watcher's server empty the two files (never delete them) and run `sudo bash install.sh` again.
 - **All of it** (never delete `local-duty-person.yaml` under the new `docker-compose.yml`: the container then cannot start)**:** Grafana keeps a provisioned contact point after its file is gone. Put the earlier `docker-compose.yml` **and** `local-live-alerts.yaml` back, delete `local-duty-person.yaml`, copy `ops/duty-person-way-back.yaml` into `grafana/provisioning/alerting/`, run `sudo docker compose up -d --no-deps --force-recreate --pull never grafana`, check Grafana is up, then delete that copy. Going back on the courier or held-order alerts too: do this first.
 
 ### Proof

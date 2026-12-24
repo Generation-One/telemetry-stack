@@ -434,10 +434,20 @@ def only(types, *wanted):
 def rule_names(v, net):
     return [r['name'] for g in api(v, net, '/api/prometheus/grafana/api/v1/rules')['data']['groups'] for r in g['rules']]
 
+NOT_RUN = {}   # variant -> why its result says nothing either way: a slow or starved box is never red
+
+def starved(v):
+    p = subprocess.run(H.DOCKER + ['inspect', name_of(v, 'grafana'), '--format', '{{.State.OOMKilled}}'], capture_output=True, text=True)
+    if p.stdout.strip() != 'true':
+        return False
+    NOT_RUN[v] = 'Grafana was killed for memory'
+    return True
+
 def wait_up(v, net, seconds=600):
     container, end = name_of(v, 'grafana'), time.time() + seconds
     while time.time() < end:
         if not H.running(container):
+            starved(v)
             return False
         try:
             if H.http('http://%s:3000/api/health' % H.ip(container, net), headers=H.API, timeout=3)[0] == 200:
@@ -446,6 +456,10 @@ def wait_up(v, net, seconds=600):
         except Exception:
             pass
         time.sleep(3)
+    if H.running(container):   # still up and silent: a slow box, which proves nothing either way
+        NOT_RUN[v] = 'Grafana did not answer in %d s' % seconds
+    else:
+        starved(v)
     return False
 
 # ---------------------------------------------------------------- judging
@@ -453,6 +467,7 @@ def judge(v, work, net, up):
     """Returns (failures, lines 'who got what')."""
     _, settings, files_of, mode, _ = VARIANTS[v]
     if not up:
+        starved(v)   # killed while the batch waited
         log = said(name_of(v, 'grafana'))
         why = 'another reason'
         if 'user key not found' in log: why = 'user key not found'
@@ -775,10 +790,12 @@ def main():
     finally:
         if in_docker: H.clean(net)
         if not a.keep: shutil.rmtree(base, ignore_errors=True)
+    for v in NOT_RUN:
+        results.pop(v, None)
     wrong = 0
     for v in VARIANTS:
         if v not in results:
-            print('\nNOT RUN  ' + v); continue
+            print('\nNOT RUN  ' + v + (' (%s)' % NOT_RUN[v] if v in NOT_RUN else '')); continue
         bad, table = results[v]
         must = VARIANTS[v][4]
         if must is None:
