@@ -232,6 +232,44 @@ policies:
         group_wait: 30s
         group_interval: 1h
         repeat_interval: 4h
+      # A PERSON AS SECOND RECEIVER (T-1224, contact points in local-duty-person.yaml). "continue: true", so the chat
+      # routes below still take the same alert. THIS ROUTE MAY ONLY MATCH team=local-platform: an alert that matched
+      # only here would no longer fall to the top route, so our chat would lose it.
+      # Test servers (env=test) and the demo fleet never reach the person. Until both of the person's files are on the
+      # server, DUTY_PERSON_ON matches no alert (docker-compose.yml).
+      # Everything else live is "quiet"; the two routes inside are what WAKES them: a service an order needs is not
+      # answering, or the watching itself has gone blind (no address on the alert).
+      - receiver: local-duty-person-quiet
+        object_matchers:
+          - ['team', '=', 'local-platform']
+          - ['env', '!=', 'test']
+          - ['service_tenant_name', '!=', 'demo']
+          - ['alertname', '=~', '$__env{DUTY_PERSON_ON}']
+        continue: true
+        group_by: ['alertname', 'instance']
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 24h
+        routes:
+          # THE WAKE LIST: Eat Me's server, the delivery company, the restaurants' co-op (payment results pass through
+          # it), the network centre (payments), the route server, the three sign-in servers an order needs, and the
+          # deliberate test address. Both old and new probe paths match.
+          - receiver: local-duty-person-wake
+            object_matchers:
+              - ['alertname', '=', 'Local service not answering']
+              - ['instance', '=~', 'https://(local\.eatmeimfamous\.com|fleet\.the-local\.one|merchant-mt\.generation\.one|noc\.generation\.one|osrm\.mt\.generation\.one)/.*|https://(srv2\.generation\.one|apt2\.the-local\.one|fogbox-cmt\.generation\.one)/debug/(healthz|ready)|http://alert-sink:8080/test-ok']
+            group_by: ['alertname']
+            group_wait: 30s
+            group_interval: 5m
+            repeat_interval: 2h
+          - receiver: local-duty-person-wake
+            object_matchers:
+              - ['alertname', '=', 'Local service not answering']
+              - ['instance', '=', '']
+            group_by: ['alertname']
+            group_wait: 30s
+            group_interval: 5m
+            repeat_interval: 2h
       # The test box first (first match wins): same contact point, repeats once a day, not every 4 hours.
       - receiver: local-platform-lead
         object_matchers:

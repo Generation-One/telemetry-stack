@@ -55,6 +55,21 @@ services:
           export GF_SMTP_ENABLED=false
           echo "held-order mail is OFF: no readable key file at $$key"
         fi
+        # A person as second receiver of our own alerts (T-1224; local-duty-person.yaml). Both files or nothing: a file
+        # that is missing, unreadable or blank leaves DUTY_PERSON_ON matching no alert, so nothing is sent, and the
+        # stand-in values only keep Grafana starting.
+        read_value() { if [ -f "$$1" ] && [ -r "$$1" ]; then tr -d '[:space:]' < "$$1"; fi; }
+        DUTY_PERSON_TO="$$(read_value /etc/grafana/provisioning/secrets/duty-person-to)"
+        DUTY_PERSON_KEY=[REDACTED:DUTY_PERSON_KEY] /etc/grafana/provisioning/secrets/duty-person-key)"
+        if [ -n "$$DUTY_PERSON_TO" ] && [ -n "$$DUTY_PERSON_KEY" ]; then
+          export DUTY_PERSON_ON='.+'
+        else
+          export DUTY_PERSON_ON=duty-person-not-set
+          DUTY_PERSON_TO=not-set
+          DUTY_PERSON_KEY=[REDACTED:DUTY_PERSON_KEY]
+          echo "the duty person is NOT reached: duty-person-to and duty-person-key are not both in place"
+        fi
+        export DUTY_PERSON_TO DUTY_PERSON_KEY
         exec /run.sh
     ports:
       - "127.0.0.1:3005:3000"

@@ -1,0 +1,53 @@
+# The second receiver of our live alerts: a PERSON, on a way that does not run through the Arc host (mai).
+# The Platform chat (contact point local-platform-lead, local-live-alerts.yaml) still gets every alert, as before.
+#
+# TO CHANGE HOW THE PERSON IS REACHED, change "type" and "settings" below and keep "name" and "uid". The routes stay.
+# The settings read two values only, whatever the way is:
+#   DUTY_PERSON_TO   the person's own address for that way (Pushover: their user key)
+#   DUTY_PERSON_KEY  our sending key for that way (Pushover: an application token)
+# They come from two files on the server, never from git: grafana/provisioning/secrets/duty-person-to and
+# .../duty-person-key. docker-compose.yml reads them. WITHOUT BOTH, NOTHING IS SENT TO ANYBODY and Grafana runs as
+# before (README, "A person as second receiver").
+#
+# NEVER restart a Grafana with this file in a container made from an older docker-compose.yml: the two values are then
+# empty, the contact point is refused and Grafana does not start. Recreate the container instead.
+#
+# Two entries: "wake" rings through the phone's quiet hours until acknowledged; "quiet" is an ordinary message that the
+# phone holds back during its quiet hours. Which alert gets which is in local-live-alerts.yaml.
+# No text of a log line is sent: only the alert's name, the service, the tenant, the code and the address probed.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: local-duty-person-wake
+    receivers:
+      - uid: local-duty-person-wake
+        type: pushover
+        disableResolveMessage: false
+        settings:
+          userKey: [REDACTED:userKey]
+          apiToken: [REDACTED:apiToken]
+          priority: '2'       # emergency: rings until acknowledged
+          okPriority: '-1'    # "it is over" makes no sound
+          retry: '60'
+          expire: '3600'
+          uploadImage: false
+          title: '{{ if .Alerts.Firing }}Local: ACT NOW{{ else }}Local: over{{ end }} ({{ .CommonLabels.alertname }})'
+          message: |-
+            {{ range .Alerts }}{{ .Status }}: {{ .Labels.alertname }}{{ if .Labels.instance }} {{ .Labels.instance }}{{ end }}{{ if .Labels.service_name }} {{ .Labels.service_name }} {{ .Labels.service_tenant_name }} {{ .Labels.alert_code }}{{ end }}
+            {{ end }}
+  - orgId: 1
+    name: local-duty-person-quiet
+    receivers:
+      - uid: local-duty-person-quiet
+        type: pushover
+        disableResolveMessage: false
+        settings:
+          userKey: [REDACTED:userKey]
+          apiToken: [REDACTED:apiToken]
+          priority: '0'
+          okPriority: '-1'
+          uploadImage: false
+          title: '{{ if .Alerts.Firing }}Local: to look at{{ else }}Local: over{{ end }} ({{ .CommonLabels.alertname }})'
+          message: |-
+            {{ range .Alerts }}{{ .Status }}: {{ .Labels.alertname }}{{ if .Labels.instance }} {{ .Labels.instance }}{{ end }}{{ if .Labels.service_name }} {{ .Labels.service_name }} {{ .Labels.service_tenant_name }} {{ .Labels.alert_code }}{{ end }}
+            {{ end }}
