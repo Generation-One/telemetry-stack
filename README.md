@@ -392,11 +392,12 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | Alert | The person | Why |
 |---|---|---|
 | "Not answering": Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet, the move-day test address | **rings** through quiet hours, every minute until acknowledged (Pushover stops after 50 minutes); again every 2 hours while it lasts | without it an order cannot be placed, paid for, cooked or delivered |
-| "Not answering" with no address (the alert server cannot read its own probes) | **rings** | nothing is being watched |
+| Grafana cannot read its own probe results for 3 minutes: every address it knows goes to "not answering" at once | **rings** once for each server on the list, and one message names the rest | nothing is being watched |
 | The alert server itself down (sent by the watcher, not by Grafana) | **rings** | no other alert can be sent |
-| Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message (at most one an hour for each alert, and once a day while it lasts) | can wait; an order with no courier already goes to the fleet's duty person |
+| Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message listing them (at most one an hour for each rule, and once a day while it lasts) | can wait; an order with no courier already goes to the fleet's duty person |
 | Test servers (`env=test`) and the demo fleet | nothing | |
 
+- Ringing is grouped by server, so a server that dies rings once, not once for each thing on it. When one of two broken things on a server comes back, it rings again for the other.
 - The list of what rings is two routes in `local-live-alerts.yaml`. **A new probe or a new rule does not ring until it is named there.** When a second restaurant or fleet trades, add its address and its sign-in.
 - "An ordinary message" is quiet at night only if the person sets quiet hours in the Pushover app; an iPhone also needs "Critical Alerts" switched on in the app for a ringing one to get through silent and Focus.
 - The list rings at any hour: the settings do not know opening hours. If nothing should ring while every restaurant is closed, that is a mute timing on the ringing routes (the ringing then starts when the mute ends, if the thing is still down). Not added.

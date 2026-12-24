@@ -191,7 +191,7 @@ policies:
           - ['env', '!=', 'test']
           - ['service_tenant_name', '!=', 'demo']
         continue: true
-        group_by: ['alertname', 'instance']
+        group_by: ['alertname']
         group_wait: 30s
         group_interval: 1h
         repeat_interval: 24h
@@ -203,8 +203,9 @@ policies:
             object_matchers:
               - ['alertname', '=', 'Local service not answering']
               - ['instance', '=~', 'https://(local\.eatmeimfamous\.com|fleet\.the-local\.one|merchant-mt\.generation\.one|noc\.generation\.one|osrm\.mt\.generation\.one)/.*|https://(apt2\.the-local\.one|fogbox-cmt\.generation\.one)/debug/(healthz|ready)|http://alert-sink:8080/test-ok']
-            # One group per address: when one of two broken things comes back, a shared group would ring again.
-            group_by: ['alertname', 'instance']
+            # One ring per server ("box"). Not per address: when Grafana loses its probes, every address it knows goes
+            # to "not answering" at once. Not one for all: a server coming back would ring again for another.
+            group_by: ['alertname', 'box']
             group_wait: 30s
             group_interval: 5m
             repeat_interval: 2h

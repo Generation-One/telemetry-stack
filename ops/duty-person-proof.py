@@ -14,7 +14,8 @@ how long a thing must be down is not what is proved here.
   not-set-up     no line in .env: nothing for Pushover, alert-sink logs one line without the alert's text
   files-missing  the line in .env but no files: Grafana starts, our chat is told, Pushover accepts nothing
   old-container  the new alerting files in a container made from the old docker-compose.yml: Grafana starts
-  blind          Prometheus not answering: the person is rung
+  blind          Prometheus never readable: the person is rung, with no address
+  lost-probes    all healthy, then Prometheus stops: one ring for each server on the list and one quiet message
   switch-on      on one database: not set up, then set up, then taken out again, as the README's roll-out does it
   way-back       README "Way back": both contact points are gone
   bad-name       a name in .env with no file behind it: compose refuses
@@ -77,6 +78,12 @@ PROBES = {
 
 def t7306(i): return H.T7306.format(id=i)
 def t7708(i): return H.T7708.format(id=i)
+
+# The "box" label of each made-up probe, as prometheus.yml gives it.
+BOX = {'eat-me': 'apt2', 'eat-me-kitchen': 'apt2', 'delivery-company': 'cmt', 'restaurant-coop': 'srv2', 'network-centre': 'srv2',
+       'route-server': 'osrm-mt-1', 'sign-in-kitchen': 'apt2', 'sign-in-fleet': 'cmt', 'test-address': 'observability',
+       'delivery-coop': 'srv2', 'search': 'srv2', 'link-server': 'srv2', 'sign-in-coop': 'srv2', 'other-restaurant': 'apt4',
+       'eat-me-unhealthy': 'apt2', 'test-box-down': 'dev1', 'test-box-unhealthy': 'dev1'}
 
 # name: (env, tenant, age, (code, text), what the person gets, how the person's message prints it)
 LOGS = {
@@ -178,6 +185,7 @@ def off_continue(f): cut(f, LIVE, "        continue: true\n")
 def off_test(f): cut(f, LIVE, "          - ['env', '!=', 'test']\n")
 def off_demo(f): cut(f, LIVE, "          - ['service_tenant_name', '!=', 'demo']\n")
 def off_wake(f): f[LIVE] = H.cut_block(f[LIVE], '        routes:\n          # 1. ', '      # Orders with no courier')
+def off_grouping(f): cut(f, LIVE, "group_by: ['alertname', 'box']", "group_by: ['alertname', 'instance']")
 def off_blind(f): f[LIVE] = H.cut_block(f[LIVE], '          # 2. The watching itself is blind', '      # Orders with no courier')
 def off_team(f):
     cut(f, LIVE, "          - ['team', '=', 'local-platform']\n          - ['env', '!=', 'test']\n", "          - ['env', '!=', 'test']\n")
@@ -205,6 +213,8 @@ VARIANTS = {
     'off-not-set':        (off_not_set,  'nofiles', 'new',    'normal', 'did not start'),
     'off-sink':           (off_sink,     'off',     'new',    'normal', "alert text in alert-sink's log"),
     'off-blind':          (off_blind,    'on',      'new',    'blind',  'blind: the person was not rung'),
+    'lost-probes':        (None,         'on',      'new',    'lost',   None),
+    'off-grouping':       (off_grouping, 'on',      'new',    'lost',   'rings for'),
     'switch-on':          (None,         None,      'new',    'switch', None),
     'way-back':           (None,         None,      'new',    'back',   None),
     'off-way-back-file':  (off_way_back, None,      'new',    'back',   'still there'),
@@ -359,7 +369,7 @@ def metrics(down):
         metric = 'probe_failed_due_to_cel' if job.endswith('health') else 'probe_success'
         bad = 1 if metric == 'probe_failed_due_to_cel' else 0
         extra = ',env="test"' if job.startswith('dev1') else ''
-        lines.append('%s{job="%s",instance="%s"%s} %d' % (metric, job, address, extra, bad if case in down else 1 - bad))
+        lines.append('%s{job="%s",instance="%s",box="%s"%s} %d' % (metric, job, address, BOX[case], extra, bad if case in down else 1 - bad))
     return '\n'.join(sorted(lines)) + '\n'
 
 # ---------------------------------------------------------------- what arrived
@@ -571,6 +581,40 @@ def phases(v, base, net, results):
         bad.append(str(e))
     results[v] = (bad, [])
 
+def lost_probes(v, base, net, results):
+    """Everything healthy, then Prometheus goes away: Grafana turns every address it knows to "not answering"."""
+    H.clean(net)
+    H.d('network', 'create', '--internal', net)
+    start_shared(base, net, set())
+    work = os.path.join(base, v)
+    os.makedirs(work, exist_ok=True)
+    os.chmod(work, 0o755)
+    text = prepare(v, work, 'on', 'new')
+    start_grafana(v, work, net, text, start_stand_ins(v, work, net))
+    bad = []
+    if not wait_up(v, net):
+        results[v] = (['grafana did not start: ' + said(name_of(v, 'grafana'))[-900:]], [])
+        return
+    print(v, ': all healthy, waiting 150 s')
+    time.sleep(150)
+    if received(work, 'person') or chat(work):
+        bad.append('something was sent while everything was healthy')
+    H.d('stop', TAG + '-prometheus')
+    print(v, ': Prometheus stopped, waiting 300 s')
+    time.sleep(300)
+    messages = received(work, 'person')
+    rings = [m for m in messages if str(m.get('priority')) == '2']
+    quiet = [m for m in messages if str(m.get('priority')) == '0']
+    servers = {BOX[case] for case, probe in PROBES.items() if probe[2] == NA and probe[3] == RING}
+    heard_chat = {a['labels'].get('instance') for a in chat(work) if a['labels'].get('alertname') == NA}
+    wanted_chat = {probe[1] for probe in PROBES.values() if probe[0] == 'local-probes'}
+    table = ['  rings %d (servers on the list %d), quiet messages %d, addresses in our chat %d of %d'
+             % (len(rings), len(servers), len(quiet), len(heard_chat & wanted_chat), len(wanted_chat))]
+    if len(rings) != len(servers): bad.append('%d rings for %d servers' % (len(rings), len(servers)))
+    if len(quiet) != 1: bad.append('%d quiet messages, wanted 1' % len(quiet))
+    if wanted_chat - heard_chat: bad.append('our chat did not hear of %d addresses' % len(wanted_chat - heard_chat))
+    results[v] = (bad, table)
+
 def bad_name(v, base, results):
     """compose must refuse a contacts file that is not there, and accept the one that is (so the refusal means something)."""
     work = os.path.join(base, v)
@@ -631,6 +675,10 @@ def main():
             top = os.path.join(base, str(n))
             os.makedirs(top); os.chmod(top, 0o755)
             run_batch(normal[n:n + a.batch], top, net, results)
+        for v in [v for v in names if VARIANTS[v][3] == 'lost']:
+            top = os.path.join(base, v + '-run')
+            os.makedirs(top); os.chmod(top, 0o755)
+            lost_probes(v, top, net, results)
         for v in [v for v in names if VARIANTS[v][3] in ('switch', 'back')]:
             top = os.path.join(base, v + '-run')
             os.makedirs(top); os.chmod(top, 0o755)
@@ -653,7 +701,7 @@ def main():
             word = 'RED, as it must be' if ok else 'NOT RED FOR "%s" (the switch-off proves nothing)' % must
         wrong += not ok
         print('\n%s  %s: %s' % ('ok  ' if ok else 'FAIL', v, word))
-        if v in ('person-on', 'watcher'): print('\n'.join(table))
+        if v in ('person-on', 'lost-probes', 'off-grouping', 'watcher'): print('\n'.join(table))
         for b in bad[:12]: print('   -', b)
     print('\n%d of %d variants run, %d wrong' % (len(results), len(VARIANTS), wrong))
     sys.exit(1 if wrong or len(results) < len(VARIANTS) else 0)
