@@ -66,6 +66,10 @@ scrape_configs:
       # delivery company) and are not watched. THE DAY A RESTAURANT JOINS, its Hub goes in here and into local-health below.
       - labels: { module: health_status, box: apt2, kind: merchant-hub }
         targets: [https://local.eatmeimfamous.com/merchant/api/health/status]
+      # Eat Me's kitchen screen: its own container, and without it nobody there sees an order. Its server gives the same page for
+      # any path, so this says the screen can be opened, not that somebody is signed in.
+      - labels: { module: http_2xx, box: apt2, kind: kitchen-screen }
+        targets: [https://local.eatmeimfamous.com/merchant/kitchen/]
       # The store reviewers' Hub. FILL IN its name before this file is used: blackbox/test/check-targets.py fails until then.
       - labels: { module: health_status, box: apt3, kind: merchant-hub }
         targets: [https://FILL-IN.apt3.the-local.one/merchant/api/health/status]
