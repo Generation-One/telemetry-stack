@@ -1,0 +1,123 @@
+# An order with no courier (T-1224, Dec 2026): an order is waiting NOW, and the delivery fleet's duty person is told.
+# G1.Dsp writes one Critical line for each of two cases, and repeats it every 5 minutes (or a little more) while it holds:
+#   DSP_ORDER_REOFFER_CAP_REACHED (7708)  the offers sent for the order were missed or declined; no more go out by themselves.
+#   DSP_ORDER_NO_COURIER_TO_ASK (7713)    nobody can be asked (offline, full, too far), so no offer has been out for 5 minutes.
+# 7713 is G1.Dsp PR #88 (read at 48677b38); until a G1.Dsp with it runs, only 7708 can match.
+# Our own alert chat still gets both through the "Local Critical alert 77xx" rule in local-critical-log-alerts.yaml.
+#
+# LIVE FLEET ONLY, as for held orders (local-held-order-alerts.yaml): the live launch fleet is the DSP tenant localcoop, and
+# every dev line goes to the TEST address. The demo fleet and any other fleet reach nobody at a fleet: it is named twice,
+# in the query below and in the live route (local-live-alerts.yaml). When another live fleet joins, add it in both, with its
+# screen address in "order_link" (README: "Orders with no courier").
+#
+# HOW THE PERSON IS REACHED is only the "contactPoints:" block at the end of this file. To change it, change "type" and
+# "settings" there and keep "name" and "uid": the rule and the routes stay (README: "Changing how the person is reached").
+#
+# NO ADDRESS IN THIS FILE: the same two settings of the server's .env as the held-order email, so the same person. THE ";"
+# AFTER EACH ONE MATTERS: without it Grafana does not start when the setting is empty. Keep every other "$" and every
+# address-like string out of the contact point settings.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: local-courier
+    folder: Local live alerts
+    interval: 1m
+    rules:
+      - uid: local-courier-waiting
+        title: Local order waiting for a courier
+        condition: C
+        data:
+          - refId: A
+            # 12 minutes: the line repeats every 5 to 6 minutes while the order waits, so the alert stays open until it stops.
+            relativeTimeRange: { from: 720, to: 0 }
+            datasourceUid: P8E80F9AEF21F6940
+            model:
+              refId: A
+              datasource: { type: loki, uid: P8E80F9AEF21F6940 }
+              queryType: instant
+              editorMode: code
+              expr: 'label_replace(sum by (deployment_environment_name, service_tenant_name, order_id, alert_code) (count_over_time({service_name="dsp"} |~ `DSP_ORDER_REOFFER_CAP_REACHED \(7708\)|DSP_ORDER_NO_COURIER_TO_ASK \(7713\)` | severity_text="Fatal" | deployment_environment_name="dev" or service_tenant_name="localcoop" | regexp `(?:DSP_ORDER_REOFFER_CAP_REACHED|DSP_ORDER_NO_COURIER_TO_ASK) \((?P<alert_code>7708|7713)\): Order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):` [12m])), "env", "test", "deployment_environment_name", "dev")'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 0s
+        # As for held orders: no order waiting is the normal state, and a query that fails goes to our own alert chat,
+        # never to the fleet (the route in local-live-alerts.yaml looks for the order_id label). "Error", not "Alerting":
+        # with "Alerting" a failed query can raise orders that were dealt with long ago.
+        noDataState: OK
+        execErrState: Error
+        labels:
+          team: fleet-courier
+          severity: critical
+          alert: courier-waiting
+        annotations:
+          summary: '{{ if index $labels "order_id" }}An order has no courier: order {{ index $labels "order_id" }}{{ else }}The courier alert itself is failing: its query to Loki did not run{{ end }}'
+          reason: '{{ if eq (index $labels "alert_code") "7713" }}No free courier is in reach, so no offer can go out. The system keeps looking every minute.{{ else }}The offers sent for it were missed or declined. No more go out by themselves: a person has to send the next one.{{ end }}'
+          # The fleet's own screen, per tenant, as in local-held-order-alerts.yaml.
+          order_link: '{{ if index $labels "order_id" }}{{ $t := index $labels "service_tenant_name" }}https://{{ if eq $t "localcoop" }}fleet.the-local.one/ops{{ else if eq $t "dev1a" }}dev1a.generation.one/dsp/ops{{ else if eq $t "dev1b" }}dev1b.generation.one/dsp/ops{{ else if eq $t "demo" }}demo-dsp.the-local.one/ops{{ else }}red-fleet.the-local.one/ops{{ end }}/#/orders/{{ index $labels "order_id" }}{{ end }}'
+          description: 'An order with no courier (7708 or 7713) is sent to the fleet''s duty person; our alert chat gets the same line through the 77xx Critical rule.'
+        isPaused: false
+
+contactPoints:
+  - orgId: 1
+    name: fleet-courier-live
+    receivers:
+      - uid: fleet-courier-live
+        type: email
+        # No "resolved" mail: an alert that clears only means the line stopped, not that the order was delivered.
+        disableResolveMessage: true
+        settings:
+          addresses: '$__env{HELD_ORDER_EMAIL_LIVE};'
+          subject: 'Local: act now, orders without a courier ({{ len .Alerts.Firing }} listed)'
+          message: |-
+            These orders have no courier and need you now:
+            {{ range .Alerts.Firing }}
+            Order number: {{ .Labels.order_id }}
+            {{ .Annotations.reason }}
+            Open it on your fleet's screen: {{ .Annotations.order_link }}
+            {{ end }}
+            What to do for each order:
+            1. Open the order, reload the page and check it is the right one. If it has a courier or has ended, leave it.
+            2. Phone a courier who can take it. Ask them to open their app and be Available.
+            3. Press Send Driver Offer, choose them and press Send Offer. They have 30 seconds to accept: stay on the phone until they have.
+            4. If no courier can take it: open the Advanced tab, under Order Status set New Status to Ended, type a reason, press Apply, read the warning and press Confirm. The delivery is cancelled and the customer is refunded.
+            To give up on one of these orders, use step 4, not the Cancel Order button.
+            This list has every order still waiting. A new one reaches you within about 5 minutes, and the list comes again every 30 minutes. An order you have just dealt with can still be on it for about 12 minutes.
+
+  - orgId: 1
+    name: fleet-courier-test
+    receivers:
+      - uid: fleet-courier-test
+        type: email
+        disableResolveMessage: true
+        settings:
+          addresses: '$__env{HELD_ORDER_EMAIL_TEST};'
+          subject: 'TEST - Local: test orders without a courier ({{ len .Alerts.Firing }} listed)'
+          message: |-
+            TEST: this is a test server, not real orders.
+
+            These orders have no courier:
+            {{ range .Alerts.Firing }}
+            Order number: {{ .Labels.order_id }}
+            {{ .Annotations.reason }}
+            Open it on the test fleet's screen: {{ .Annotations.order_link }}
+            {{ end }}
+            What to do for each order:
+            1. Open the order, reload the page and check it is the right one. If it has a courier or has ended, leave it.
+            2. Phone a courier who can take it. Ask them to open their app and be Available.
+            3. Press Send Driver Offer, choose them and press Send Offer. They have 30 seconds to accept: stay on the phone until they have.
+            4. If no courier can take it: open the Advanced tab, under Order Status set New Status to Ended, type a reason, press Apply, read the warning and press Confirm. The delivery is cancelled and the customer is refunded.
+            To give up on one of these orders, use step 4, not the Cancel Order button.
+            This list has every test order still waiting. A new list comes at most once an hour, and again once a day.
