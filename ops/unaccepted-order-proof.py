@@ -103,7 +103,7 @@ def off_repeat(f):
 def off_resolve(f):
     cut(f, PUSH, '        disableResolveMessage: true\n', '        disableResolveMessage: false\n')
 def off_stand_in(f):
-    f[LIVE] = H.cut_block(f[LIVE], '  # THE RESTAURANT PERSON (T-1224;', '  # A PERSON AS SECOND RECEIVER (T-1224;')
+    f[LIVE] = H.cut_block(f[LIVE], '  # THE RESTAURANT PERSON (T-1224;', 'policies:\n')
 def off_way_back(f): f[WAYBACK] = H.cut(f[WAYBACK], 'deleteRules:', 'ignored:').split('ignored:')[0]
 
 # name: (switch-off, settings, scenario, words a switch-off must be red with)
@@ -352,7 +352,7 @@ def way_back(v, base, files):
     left = [c['uid'] for c in D.api(v, net, '/api/v1/provisioning/contact-points') if c['name'] == 'restaurant-person']
     if left: bad.append('restaurant-person contact point entries still there: %s' % left)
     names = {c['name'] for c in D.api(v, net, '/api/v1/provisioning/contact-points')}
-    if 'local-duty-person-wake' not in names: bad.append('the duty person went with it')
+    if 'local-duty-person-ring' not in names: bad.append('the duty person went with it')
     if D.api(v, net, '/api/v1/provisioning/policies').get('receiver') != 'local-platform-lead': bad.append('top route is not our chat')
     return bad
 
