@@ -11,7 +11,8 @@ how long a probe must be down is set to 0s, so that nobody waits 15 minutes.
   before          the files as they were before this change: what our chat got then
   person-on       set up, hours not set: who is rung and for what; our chat gets everything as before
   coop-only       only the delivery co-op is not answering: rung
-  broken-query    one log query cannot be run: the chat is told (DatasourceError) and the read-back fails, naming it
+  broken-query    one log query cannot be run: the chat is told (DatasourceError); the read-back and the morning check fail
+  next-number     a phone number in the next-step line: refused, never sent, and the read-back fails
   quiet           lines that must ring nobody: test server, demo fleet, payout, 4 Stripe failures, one record line,
                   the text threshold, yesterday's cap
   closed          hours set, Eat Me closed now: only a paid order and the test address ring; chat hears everything
@@ -58,12 +59,14 @@ SINK = 'alert-sink/www/cgi-bin/duty-person'
 COMPOSE = 'docker-compose.yml'
 READBACK = 'ops/duty-person-readback.sh'
 WRITER = 'ops/write-opening-hours.py'
+CHECK = 'ops/duty-person-rules-check.py'
 WATCH = 'watch-observability/watch-observability.sh'
-PATCHED = (RULES, DUTY, PUSHOVER, WAYBACK, SINK, COMPOSE, READBACK)
+PATCHED = (RULES, DUTY, PUSHOVER, WAYBACK, SINK, COMPOSE, READBACK, CHECK)
 CONTACTS_LINE = 'DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml\n'
 HOURS_LINE = 'DUTY_PERSON_HOURS=./grafana/duty-person/opening-hours.server.yaml\n'
 # Plainly fake values.
-USER_VALUE, SENDER_VALUE, NEXT_VALUE = 'FAKE-USER-VALUE', 'FAKE-SENDER-VALUE', 'FAKE-NEXT phone Anna'
+USER_VALUE, SENDER_VALUE, NEXT_VALUE = 'FAKE-USER-VALUE', 'FAKE-SENDER-VALUE', "FAKE-NEXT call whoever looks after the servers"
+NUMBER_VALUE = 'FAKE-NEXT call +356 0000 1234'   # must be refused
 NOT_RUN = {}   # variant -> why its result says nothing either way: a slow or starved box is never red
 
 NA, UN = 'Local service not answering', 'Local service reports Unhealthy'
@@ -138,6 +141,11 @@ def lines(which):
                    ('merchant-coop', 'prod', None, 'Fatal', 0, THRESHOLD % day()),
                    ('merchant-coop', 'prod', None, 'Fatal', 0, CAP % day(1)),
                    ('dsp', 'dev', 'dev1a', 'Fatal', 0, PRICES)])
+    if which == 'opening':   # Stripe failing and the co-op record, from before now; "again" keeps them coming
+        return ([('global-noc', 'prod', None, 'Warning', 60 * k, STRIPE % k) for k in range(1, 6)]
+                + [('merchant-coop', 'prod', None, 'Warning', 120 * k, RECORD) for k in range(0, 9)])
+    if which == 'again':
+        return [('global-noc', 'prod', None, 'Warning', 0, STRIPE % 9), ('merchant-coop', 'prod', None, 'Warning', 0, RECORD)]
     if which == 'timing':
         return [('dsp', 'prod', 'localcoop', 'Fatal', 0, PRICES)]
     return []
@@ -149,7 +157,7 @@ SCENARIOS = {
     'quiet':      (set(), 'quiet', set()),
     'coop-only':  ({'delivery-coop'}, 'none', {'down'}),
     'closed':     (ALL_DOWN, 'all', {'paid', 'test'}),
-    'opening':    ({'eat-me'}, 'none', {'down'}),
+    'opening':    ({'eat-me'}, 'opening', {'down', 'stripe', 'record'}),
     'timing':     ({'eat-me', 'eat-me-says'}, 'timing', {'down', 'unhealthy', 'prices'}),
     'blind-lost': (set(), 'none', {'blind'}),
     'blind-gone': (set(), 'none', {'blind'}),
@@ -254,6 +262,13 @@ def broken_query(f):
         in_rule(f, uid, 'count_over_time(', 'count_over_time_broken(')
 def off_check(f):
     broken_query(f); in_rule(f, 'local-chat-check-money-order', 'execErrState: Error', 'execErrState: KeepLast')
+def off_money_muted(f):
+    in_rule(f, 'local-person-money-order', '          repeat_interval: 4h\n', '          repeat_interval: 4h\n          mute_time_intervals: [eat-me-closed]\n')
+def off_next_guard(f):
+    f[COMPOSE] = H.cut_block(f[COMPOSE], "        elif printf '%s' \"$$next\"", '        fi\n        export DUTY_PERSON_NEXT')
+def off_readback_query(f):
+    broken_query(f); cut(f, READBACK, 'python3 ops/duty-person-rules-check.py --log-hours 0 ||', 'true ||')
+def off_morning_count(f): cut(f, CHECK, 'NINE = 9\n', 'NINE = 0\n')
 def off_mount(f): f[COMPOSE] = H.cut_block(f[COMPOSE], '      - type: bind\n        source: ${DUTY_PERSON_CONTACTS', '      # Eat Me\'s opening hours')
 def off_not_set(f):
     cut(f, COMPOSE, 'export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"',
@@ -278,6 +293,11 @@ VARIANTS = {
     'quiet':               (None,              'on',      'new',    'quiet',      None),
     'broken-query':        (broken_query,      'on',      'new',    'quiet',      None),
     'off-check':           (off_check,         'on',      'new',    'quiet',      'a query that cannot run was told to nobody'),
+    'off-readback-query':  (off_readback_query, 'on',     'new',    'quiet',      'the read-back passed a query that Loki refuses'),
+    'next-number':         (None,              'number',  'new',    'coop-only',  None),
+    'off-next-guard':      (off_next_guard,    'number',  'new',    'coop-only',  'a phone number left in a ring'),
+    'off-money-muted':     (off_money_muted,   'on',      'new',    'closed',     "not rung for ['paid']"),
+    'off-morning-count':   (off_morning_count, 'on',      'new',    'closed',     'the morning check passed with no rules'),
     'off-money-env':       (off_money_env,     'on',      'new',    'quiet',      "rung for ['paid']"),
     'off-money-demo':      (off_money_demo,    'on',      'new',    'quiet',      "rung for ['paid']"),
     'off-stripe-count':    (off_stripe_count,  'on',      'new',    'quiet',      "rung for ['stripe']"),
@@ -314,12 +334,15 @@ VARIANTS = {
     'off-watcher-alone':   (('if [ "$fails" -ge "$PNEED" ] && person_set; then',
                              'if [ "$alerted" = 1 ] && [ "$fails" -ge "$PNEED" ] && person_set; then'), None, 'new', 'watcher',
                             'FAIL webhook down (the Arc host is down)'),
+    'off-watcher-next':    (('  elif printf \'%s\' "$n" | grep -qE', '  elif false && printf \'%s\' "$n" | grep -qE'), None, 'new', 'watcher',
+                            'FAIL   but the number is not sent'),
     'off-watcher-forget':  (('printf \'%s\\n\' "$rung" > "$STATE/person"\n', ''), None, 'new', 'watcher', 'FAIL   not twice'),
     'install':             (None, None, 'new', 'install', None),
     'off-install-remove':  (('  rm -f "$dropin/duty-person.conf"\n', ''), None, 'new', 'install', 'emptied: the unit still asks'),
+    'off-install-next':    (('if [ -s "$next" ] && tr', 'if false && tr'), None, 'new', 'install', 'a number in the next line was accepted'),
     'off-install-both':    (('duty-person-to ] && [ -s', 'duty-person-to ] || [ -s'), None, 'new', 'install', 'one file: the unit already asks'),
 }
-BROKEN = ('broken-query', 'off-check')   # a log query that cannot be run, on purpose
+BROKEN = ('broken-query', 'off-check', 'off-readback-query')   # a log query that cannot be run, on purpose
 CHECK_PAID = 'The watch on paid orders cannot read the logs'
 # run one at a time, or with their own waits
 NORMAL = ('all', 'coop-only', 'quiet', 'closed', 'blind-lost', 'blind-gone', 'blind-closed')
@@ -382,12 +405,13 @@ def prepare(v, work, settings, files_of, shortened=True, hours=None):
         H.write(source, H.cut(text, 'http://prometheus:9090', 'http://prometheus-gone:9090'))
     secrets = work + '/grafana/provisioning/secrets'
     H.write(secrets + '/local-live-alerts-webhook-url', 'http://chat:8080/cgi-bin/alert')
-    for name, value in (('duty-person-to', USER_VALUE), ('duty-person-sender', SENDER_VALUE), ('duty-person-next', NEXT_VALUE)):
-        if settings == 'on':
+    next_value = NUMBER_VALUE if settings == 'number' else NEXT_VALUE
+    for name, value in (('duty-person-to', USER_VALUE), ('duty-person-sender', SENDER_VALUE), ('duty-person-next', next_value)):
+        if settings in ('on', 'number'):
             H.write(secrets + '/' + name, value + '\n')
         elif os.path.exists(secrets + '/' + name):
             os.remove(secrets + '/' + name)
-    env = CONTACTS_LINE if settings in ('on', 'nofiles') else ''
+    env = CONTACTS_LINE if settings in ('on', 'nofiles', 'number') else ''
     if hours:
         write_hours(work, *hours)
         env += HOURS_LINE
@@ -395,6 +419,7 @@ def prepare(v, work, settings, files_of, shortened=True, hours=None):
     H.write(work + '/alert-sink/cgi-bin/duty-person', files[SINK])
     H.write(work + '/alert-sink/cgi-bin/alert', read('alert-sink/www/cgi-bin/alert'))
     H.write(work + '/' + READBACK, files[READBACK])
+    H.write(work + '/' + CHECK, files[CHECK])
     readable(work + '/grafana')
     readable(work + '/alert-sink')
     return git_show(before_rev(), COMPOSE) if files_of in ('before', 'old') else files[COMPOSE]
@@ -635,14 +660,15 @@ def chat_faults(work, scenario, files_of):
     if [a for a in alerts if a['labels'].get('team') == 'duty-person']: bad.append("a person's rule reached our chat")
     return bad
 
-def phone_faults(work, got):
+def phone_faults(work, got, next_words=NEXT_VALUE):
     """What every ring must be, and what no message may hold."""
     bad = []
     messages = received(work, 'person')
     if any(m.get('accepted') and str(m.get('priority')) != '2' for m in messages): bad.append('the person got a message that does not ring')
     for m in (x for ms in got.values() for x in ms):
         if (m.get('retry'), m.get('expire')) != ('60', '3600'): bad.append('a ring without retry and expire')
-        if 'Next: ' + NEXT_VALUE not in m.get('message', ''): bad.append('a ring without the next step')
+        if '0000 1234' in m.get('message', ''): bad.append('a phone number left in a ring')
+        if 'Next: ' + next_words not in m.get('message', ''): bad.append('a ring without the next step')
     text = json.dumps(messages)
     for secret in [order(i) for i in range(1, 7)] + ['12.50', 'pi_1', 'evt_', 'signedRecord']:
         if secret in text: bad.append('a phone message holds "%s"' % secret)
@@ -676,6 +702,11 @@ def readback(v, work, **more):
                        env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **more))
     return p.returncode, p.stdout + p.stderr
 
+def morning(v, work, **more):
+    p = subprocess.run(['python3', work + '/' + CHECK], capture_output=True, text=True, timeout=600,
+                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **more))
+    return p.returncode, p.stdout + p.stderr
+
 def table_of(got):
     return ['  rung for %-9s %d message(s)' % (k, len(got[k])) for k in sorted(got)] or ['  nobody rung']
 
@@ -689,12 +720,12 @@ def judge(v, work, net, up):
     got = rings(work)
     log = said(name_of(v, 'grafana'))
     if files_of == 'new':
-        word = {'on': 'duty person: ON', 'off': 'duty person: OFF', 'nofiles': 'duty person: NOT REACHED'}[settings]
+        word = {'on': 'duty person: ON', 'number': 'duty person: ON', 'off': 'duty person: OFF', 'nofiles': 'duty person: NOT REACHED'}[settings]
         if word not in log: bad.append('the log does not say "%s"' % word)
         hours = 'duty person: opening hours mon-sun' if scenario in ('closed', 'blind-closed') else 'opening hours NOT SET'
         if hours not in log: bad.append('the log does not say "%s"' % hours)
     types = contact_types(v, net)
-    phone = settings in ('on', 'nofiles') and files_of == 'new'
+    phone = settings in ('on', 'nofiles', 'number') and files_of == 'new'
     if files_of != 'before' and types != (['pushover', 'webhook'] if phone else ['webhook']):
         bad.append('%s: %s' % ('set up, but the phone entry is not there' if phone else 'not set up, but there is a phone entry', types))
     if settings == 'on' and files_of == 'new':
@@ -702,6 +733,11 @@ def judge(v, work, net, up):
         if scenario == 'all': bad += address_faults(got, down)
         if scenario == 'coop-only' and not any(PROBES['delivery-coop'][1] in m.get('message', '') for m in got.get('down', [])):
             bad.append('delivery-coop: down on its own, and nobody was rung')
+    elif settings == 'number':
+        bad += who_rang(got, wanted) + phone_faults(work, got, '(the next step was refused')
+        if 'next step REFUSED' not in log: bad.append('the log does not say the next step was refused')
+        code, out = readback(v, work)
+        if code == 0 or 'holds a phone number' not in out: bad.append('the read-back passed a phone number in the next line: ' + out[-400:])
     elif settings == 'nofiles':
         messages = received(work, 'person')
         if not messages: bad.append('nothing was even tried on the phone')
@@ -721,8 +757,15 @@ def judge(v, work, net, up):
         if not any(a['labels'].get('alertname') == 'DatasourceError' and a['labels'].get('rulename') == CHECK_PAID for a in alerts_of(work)):
             bad.append('a query that cannot run was told to nobody')
         code, out = readback(v, work)
-        if code == 0 or 'the query of local-person-money-order' not in out:
+        if code == 0 or 'local-person-money-order' not in out:
             bad.append('the read-back passed a query that Loki refuses: ' + out[-400:])
+        code, out = morning(v, work)
+        if code == 0 or 'local-person-money-order' not in out: bad.append('the morning check passed a query that cannot run: ' + out[-400:])
+    if v in ('closed', 'off-morning-count'):
+        code, out = morning(v, work)
+        if code != 0 or 'PASS' not in out: bad.append('the morning check failed a complete set-up: ' + out[-400:])
+        code, out = morning(v, work, RULES_PATH='/nonexistent')
+        if code == 0: bad.append('the morning check passed with no rules')
     if v == 'closed':
         code, out = readback(v, work)
         if code != 0 or 'PASS' not in out: bad.append('the read-back failed a complete set-up: ' + out[-400:])
@@ -788,12 +831,18 @@ def timed(batch, base, net, results):
             NOT_RUN[v] = 'the batch took %d s to start, too long for these timings' % (ready - started)
             results[v] = ([], [])
         return
+    def wait_until(when):
+        while when > time.time():
+            time.sleep(max(0, min(100, when - time.time())))
+            if scenario == 'opening':
+                push(loki, lines('again'))
+
     print('batch', batch, ': first look in %d s' % max(0, early_at - time.time()))
-    time.sleep(max(0, early_at - time.time()))
+    wait_until(early_at)
     early = {v: set(rings(works[v])) for v in batch}
     heard_early = {v: chat(works[v]) for v in batch}
     print('batch', batch, ': second look in %d s' % max(0, late_at - time.time()))
-    time.sleep(max(0, late_at - time.time()))
+    wait_until(late_at)
     for v in batch:
         if not up[v] or not H.running(name_of(v, 'grafana')):
             results[v] = ([start_failure(v)], [])
@@ -805,7 +854,8 @@ def timed(batch, base, net, results):
             if not any(a['labels'].get('alertname') == NA for a in heard_early[v]): bad.append('our chat had not heard of it at the first look')
         else:
             if early[v]: bad.append('rung before opening for %s' % sorted(early[v]))
-            if not any(a['labels'].get('alertname') == NA for a in heard_early[v]): bad.append('our chat had not heard of it before opening')
+            for name in (NA, CHAT_STRIPE, CHAT_RECORD):
+                if not any(a['labels'].get('alertname') == name for a in heard_early[v]): bad.append('our chat had not heard before opening: ' + name)
         bad += who_rang(got, wanted) + phone_faults(works[v], got)
         results[v] = (bad, table_of(got))
 
@@ -974,6 +1024,9 @@ bash install.sh >/dev/null; say both
 echo FAKE > /etc/watch-observability/duty-person-next
 printf '# hours: test\nthu 600 1380\n' > opening-hours
 bash install.sh | grep -q '^opening hours: test$' && echo "HOURS said"
+echo 'call +356 0000 1234' > /etc/watch-observability/duty-person-next
+if bash install.sh >/dev/null 2>&1; then echo "NUMBER accepted"; else echo "NUMBER refused"; fi
+echo FAKE > /etc/watch-observability/duty-person-next
 [ -s /usr/local/lib/watch-observability/opening-hours ] && echo "HOURS placed"
 say three
 : > /etc/watch-observability/duty-person-to
@@ -1003,6 +1056,7 @@ def install_check(v, base, results):
         if got['emptied'] != 'asks=0': bad.append('emptied: the unit still asks for them')
         if 'MODES 600 600' not in p.stdout: bad.append('the two files are not 0600')
         if 'HOURS said' not in p.stdout or 'HOURS placed' not in p.stdout: bad.append('the opening hours were not installed')
+        if 'NUMBER refused' not in p.stdout: bad.append('a number in the next line was accepted')
     results[v] = (bad, [])
 
 def main():

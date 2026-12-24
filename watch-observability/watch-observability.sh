@@ -100,11 +100,17 @@ open_now() {
   return 1
 }
 
-# next_line: what to do next, written at set-up with the person's name.
+# next_line: what to do next, naming a role. A phone number or an email address is never sent: the line goes to an outside company.
 next_line() {
   local n=""
   [ -r "$CREDDIR/duty-person-next" ] && n=$(tr '\n\t' '  ' < "$CREDDIR/duty-person-next" | tr -d '\r' | sed 's/^ *//; s/ *$//' | cut -c1-160)
-  echo "${n:-(no next step was written at set-up: tell Local)}"
+  if [ -z "$n" ]; then
+    n="(no next step was written at set-up: tell Local)"
+  elif printf '%s' "$n" | grep -qE '[0-9]([[:space:].()/-]*[0-9]){5,}|@'; then
+    echo "next step REFUSED, it holds a phone number or an email address: name a role only" >&2
+    n="(the next step was refused at set-up: it held a number or an address. Tell Local)"
+  fi
+  echo "$n"
 }
 
 # tell TITLE MESSAGE: rings the duty person until they acknowledge. Returns 0 only if Pushover answered 2xx.

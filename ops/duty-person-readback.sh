@@ -16,7 +16,11 @@ for name in DUTY_PERSON_TO DUTY_PERSON_SENDER; do
   v=$(value "$name"); if [ -z "$v" ] || [ "$v" = not-set ]; then no "$name is not set"; else echo "ok: $name is set"; fi
 done
 next=$(value DUTY_PERSON_NEXT)
-case "$next" in ''|'(no next step was written'*) no "the next-step line (secrets/duty-person-next)";; *) echo "ok: next step: $next";; esac
+case "$next" in
+  ''|'(no next step was written'*) no "the next-step line (secrets/duty-person-next)";;
+  '(the next step was refused'*) no "the next-step line holds a phone number or an email address: name a role only, it goes to an outside company";;
+  *) echo "ok: next step: $next";;
+esac
 hours=$(docker exec "$G" sed -n '1s/^# hours: //p' /etc/grafana/provisioning/alerting/local-opening-hours.yaml)
 if [ -z "$hours" ] || [ "$hours" = "NOT SET" ]; then no "the opening hours (ops/write-opening-hours.py, DUTY_PERSON_HOURS)"; else echo "ok: opening hours $hours"; fi
 phone=$(docker exec "$G" grep -c '^ *type: pushover$' /etc/grafana/provisioning/alerting/local-duty-person.yaml)
@@ -34,28 +38,8 @@ for s in ${RING_SERVICES:-global-noc merchant-coop merchant dsp}; do
   got=$(ask http://loki:3100/loki/api/v1/query "sum(count_over_time({service_name=\"$s\", deployment_environment_name!=\"dev\"}[26h]))") || got=""
   case "$got" in *'"value":['*) echo "ok: log lines from $s" ;; *) no "no log line from $s in 26 hours: its money and order rules see nothing";; esac
 done
-# Every log query of the alerts, run against this Loki, as Grafana would: one it refuses or cannot finish keeps its rule
-# quiet for ever, and the rule still calls itself healthy.
-queries=$(docker exec "$G" cat /etc/grafana/provisioning/alerting/local-person-alerts.yaml | python3 -c '
-import base64, re, sys
-for block in re.split(r"(?m)^      - uid: ", sys.stdin.read())[1:]:
-    if "datasourceUid: P8E80F9AEF21F6940" not in block or "expr: |-\n" not in block:
-        continue
-    query = []
-    for line in block.split("expr: |-\n", 1)[1].split("\n"):
-        if not line.startswith(" " * 16):
-            break
-        query.append(line[16:])
-    print(block.split("\n", 1)[0], base64.b64encode("\n".join(query).encode()).decode())
-') || queries=""
-ran=0
-while read -r uid q64; do
-  [ -n "$uid" ] || continue
-  ran=$((ran + 1))
-  got=$(ask http://loki:3100/loki/api/v1/query "$(printf '%s' "$q64" | base64 -d)") || got=""
-  case "$got" in *'"status"'*'"success"'*) ;; *) no "Loki does not answer the query of $uid, so that rule never fires: ${got:0:200}";; esac
-done <<< "$queries"
-if [ "$ran" -ge 5 ]; then echo "ran $ran log queries of the alerts against Loki"; else no "only $ran log queries were found to run"; fi
+# Every person rule can run: its own query against this Loki and Prometheus (the same check as each morning).
+python3 ops/duty-person-rules-check.py --log-hours 0 || no "the person rules do not all run (the lines above say which)"
 # a file changed after the start is not the one Grafana runs with
 for f in grafana/duty-person/opening-hours.server.yaml grafana/provisioning/secrets/duty-person-to grafana/provisioning/secrets/duty-person-sender grafana/provisioning/secrets/duty-person-next; do
   [ -e "$f" ] || continue

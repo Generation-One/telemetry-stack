@@ -86,7 +86,7 @@ check "  the webhook is told as before" 7 "$(posts)"
 echo 200 > "$D/code"; run
 check "  and hears that it is back" 8 "$(posts)"
 printf 'FAKEPERSON\n' > "$D/cred/duty-person-to"; printf 'FAKESENDER\n' > "$D/cred/duty-person-sender"
-printf 'Phone Anna on the usual number\n' > "$D/cred/duty-person-next"
+printf "Call the person who looks after Local's servers\n" > "$D/cred/duty-person-next"
 echo 503 > "$D/code"; run; run; run
 check "3 failures (10 minutes): the webhook is told, the person not yet" "9 0" "$(posts) $(told)"
 run
@@ -95,7 +95,7 @@ check "  it rings until acknowledged" 2 "$(field 1 priority)"
 check "  to the person in the file" FAKEPERSON "$(field 1 user)"
 check "  sent with our key from the file" FAKESENDER "$(field 1 token)"
 check "  retry and expire are set" "60 3600" "$(field 1 retry) $(field 1 expire)"
-check "  it says what to do next" 1 "$(field 1 message | grep -c 'Next: Phone Anna on the usual number')"
+check "  it says what to do next" 1 "$(field 1 message | grep -c 'Next: Call the person who looks after')"
 run
 check "  not twice" 1 "$(told)"
 echo 200 > "$D/code"; run
@@ -141,6 +141,18 @@ check "the person's way refusing: the webhook is told all the same" $((before + 
 check "  and it was tried" 7 "$(told)"
 echo 200 > "$D/personcode"; run
 check "  tried again on the next run, the webhook not repeated" "8 $((before + 1))" "$(told) $(posts)"
+echo 200 > "$D/code"; run
+
+# the next-step line names a role: a phone number or an email address is refused and never sent
+printf 'Call +356 0000 1234\n' > "$D/cred/duty-person-next"
+echo 503 > "$D/code"; run; run; run; run
+check "a number in the next line: still rung" 9 "$(told)"
+check "  but the number is not sent" 0 "$(field 9 message | grep -c '0000 1234')"
+check "  and the ring says why" 1 "$(field 9 message | grep -c 'next step was refused')"
+echo 200 > "$D/code"; run
+printf 'Write to duty@example.invalid\n' > "$D/cred/duty-person-next"
+echo 503 > "$D/code"; run; run; run; run
+check "an address in the next line is not sent either" "10 0" "$(told) $(field 10 message | grep -c 'example.invalid')"
 echo 200 > "$D/code"; run
 check "neither of the person's values appears in the output" 0 "$(grep -c -e FAKEPERSON -e FAKESENDER "$D/out.log")"
 unset WATCH_HOURS_FILE

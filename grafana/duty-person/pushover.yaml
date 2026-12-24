@@ -7,7 +7,7 @@
 # Three values, each from its own file on the server, never from git:
 #   DUTY_PERSON_TO       their own address for that way (Pushover: their user key)    secrets/duty-person-to
 #   DUTY_PERSON_SENDER   what we send with (Pushover: our application token)          secrets/duty-person-sender
-#   DUTY_PERSON_NEXT     one line: what to do next (written at set-up, with the name) secrets/duty-person-next
+#   DUTY_PERSON_NEXT     one line: what to do next, a role, never a name or a number  secrets/duty-person-next
 # The container's start puts stand-ins where a file is missing, so Grafana starts either way. NO "$" anywhere else in the
 # settings: Grafana would read it as a variable. No order number, no amount, no log text is sent: only what is wrong.
 apiVersion: 1

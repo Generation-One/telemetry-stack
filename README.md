@@ -428,13 +428,14 @@ It prints the week: **read it back** to the person who gave it. **Never edit the
 |---|---|---|
 | The person's Pushover user key | `duty-person-to` | `duty-person-to` |
 | Our Pushover application token | `duty-person-sender` | `duty-person-sender` |
-| One line: what to do next (who to phone), written with their name | `duty-person-next` | `duty-person-next` |
+| One line: what to do next, naming a role, never a person or a number | `duty-person-next` | `duty-person-next` |
 | Opening hours | `.env`: `DUTY_PERSON_HOURS=./grafana/duty-person/opening-hours.server.yaml` | `opening-hours` beside `install.sh` |
 | The switch, last | `.env`: `DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml` | `sudo bash install.sh` again |
 
 - **Without the `DUTY_PERSON_CONTACTS` line** a ring goes only to `alert-sink`, which logs one line and keeps none of the text; the log says `duty person: OFF`.
 - **With the line but a key missing,** Grafana starts and the chat is told as before; the log says `duty person: NOT REACHED`, and Pushover refuses each try (it still receives the text).
 - **A name in `.env` with no file behind it** makes `docker compose up` refuse; the running container stays.
+- **The next line names a role,** for example "Call the person who looks after Local's servers." It goes to an outside company with every ring, so **no name and no number goes in it**; the name and number go on the page the person gets at set-up. A line with a phone number (six digits or more) or an email address is **refused**: it is not sent, the log says `next step REFUSED`, the read-back fails and `install.sh` stops. A name cannot be caught by a machine: don't write one.
 - **The next line missing:** the message says so, the log says `next step NOT WRITTEN`, the read-back fails. The characters `$ { } < > &` are dropped from it.
 - **After changing a value:** check the pair first (step 3), then `sudo docker restart grafana` (values are read at start). The watcher reads its own at every run.
 
@@ -443,7 +444,7 @@ It prints the week: **read it back** to the person who gave it. **Never edit the
 **No new Grafana image is pulled here.** Every command that makes the container again has `--pull never`; `sudo docker exec grafana grafana server -v` says 12.3.0 before and after each.
 
 1. A yes for Pushover (a new outside company that gets alert text), a person, and a Pushover application of ours (free; the person pays for their app once).
-2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin). Copy to the alert server `docker-compose.yml`, the **whole** of `grafana/provisioning/alerting/` (the person's rules need `local-opening-hours.yaml`: without it Grafana does not start), `grafana/duty-person/`, `ops/write-opening-hours.py`, `ops/duty-person-readback.sh` and `alert-sink/www/cgi-bin/duty-person` (executable); then `sudo docker compose up -d --no-deps --pull never grafana`. The log says `duty person: OFF`. It needs no person and no yes. `prometheus.yml` is not copied here: its job `local-person-health` comes with the move-day file.
+2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin). Copy to the alert server `docker-compose.yml`, the **whole** of `grafana/provisioning/alerting/` (the person's rules need `local-opening-hours.yaml`: without it Grafana does not start), `grafana/duty-person/`, `ops/write-opening-hours.py`, `ops/duty-person-readback.sh`, `ops/duty-person-rules-check.py` and `alert-sink/www/cgi-bin/duty-person` (executable); then `sudo docker compose up -d --no-deps --pull never grafana`. The log says `duty person: OFF`. It needs no person and no yes. `prometheus.yml` is not copied here: its job `local-person-health` comes with the move-day file.
 3. Put the three files on the alert server and **check the key and token with Pushover before anything uses them** (no message is sent):
    ```bash
    sudo bash -c 'cd /opt/telemetry-stack/grafana/provisioning/secrets
@@ -481,6 +482,14 @@ It prints the week: **read it back** to the person who gave it. **Never edit the
 - **One of the watcher's files deleted** (not emptied) while the person is set up there: systemd then refuses to start the watcher at all. Empty them, never delete them.
 - **One person.** If they do not acknowledge (Pushover stops after 50 rings), nobody else is rung.
 - **Rings that may be for nothing:** a price fault fixed within its first 15 minutes; the watcher's server unable to reach the alert server for 15 minutes though both are fine.
+
+### Each morning
+
+```bash
+cd /opt/telemetry-stack && sudo python3 ops/duty-person-rules-check.py
+```
+
+It ends `PASS`, or `RED` naming each rule that cannot ring: a query that fails, a rule that sees nothing, an error in Grafana's log in the last 24 hours, fewer than nine person rules, or a rules file Grafana has not loaded. It is read only and calls no Grafana API (a call with a made-up address would create an admin user). **Do not use the rule's health in Grafana for this:** a person rule shows as healthy while its query fails.
 
 ### Changing how the person is reached
 

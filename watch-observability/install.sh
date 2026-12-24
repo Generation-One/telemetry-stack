@@ -11,6 +11,12 @@ cd "$(dirname "$0")"
 for tool in curl jq; do
   command -v "$tool" >/dev/null || { echo "needs $tool" >&2; exit 1; }
 done
+# The duty person's next-step line names a role: it is sent to an outside company, so a number or an address is refused.
+next=/etc/watch-observability/duty-person-next
+if [ -s "$next" ] && tr '\n\t' '  ' < "$next" | grep -qE '[0-9]([[:space:].()/-]*[0-9]){5,}|@'; then
+  echo "REFUSED: $next holds a phone number or an email address. Name a role only, then run this again. Nothing was changed." >&2
+  exit 1
+fi
 install -d -m 755 -o root -g root /usr/local/lib/watch-observability
 install -m 755 -o root -g root watch-observability.sh /usr/local/lib/watch-observability/watch-observability.sh
 install -d -m 700 -o root -g root /etc/watch-observability

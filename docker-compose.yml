@@ -69,7 +69,7 @@ services:
         else
           echo "duty person: ON"
         fi
-        # One line of what to do next, written at set-up with the person's name. Characters that would be read as part of a
+        # One line of what to do next: a role, never a person or a number. Characters that would be read as part of a
         # template or a variable are dropped. Missing: the message says so, and so does this log.
         next_file="$$secrets/duty-person-next"
         next=""
@@ -79,6 +79,9 @@ services:
         if [ -z "$$next" ]; then
           echo "duty person: next step NOT WRITTEN (secrets/duty-person-next)"
           next="(no next step was written at set-up: tell Local)"
+        elif printf '%s' "$$next" | grep -qE '[0-9]([[:space:].()/-]*[0-9]){5,}|@'; then
+          echo "duty person: next step REFUSED, it holds a phone number or an email address: name a role only, the line goes to an outside company"
+          next="(the next step was refused at set-up: it held a number or an address. Tell Local)"
         fi
         export DUTY_PERSON_NEXT="$$next"
         # Opening hours: the first line of the file in place says what they are.
