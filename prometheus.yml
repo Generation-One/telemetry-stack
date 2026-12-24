@@ -29,16 +29,23 @@ scrape_configs:
         targets: ['http://watch-status:8080/cgi-bin/heartbeat']
 
       # Front doors: each live box's Traefik and Zitadel answering.
+      # /debug/ready asks Zitadel's database too (412 when it fails); /debug/healthz says ok whatever happens. srv1 and
+      # osrm-mt-1 hold no sign-in that an order needs and stay on healthz (24 Dec 2026, T-1224).
       - labels: { module: http_2xx, kind: front-door }
         targets:
           - https://srv1.generation.one/debug/healthz
-          - https://srv2.generation.one/debug/healthz
-          - https://apt2.the-local.one/debug/healthz
-          - https://apt3.the-local.one/debug/healthz
-          - https://apt4.the-local.one/debug/healthz
-          - https://fogbox-cmt.generation.one/debug/healthz
-          - https://fogbox-afl.the-local.one/debug/healthz
+          - https://srv2.generation.one/debug/ready
+          - https://apt2.the-local.one/debug/ready
+          - https://apt3.the-local.one/debug/ready
+          - https://apt4.the-local.one/debug/ready
+          - https://fogbox-cmt.generation.one/debug/ready
+          - https://fogbox-afl.the-local.one/debug/ready
           - https://osrm-mt-1.generation.one/debug/healthz
+
+      # The link server (Rowt): the public file iPhones read to open Local's links in the app. It comes from the link server's
+      # database each time, unlike its /health, which says ok without asking (24 Dec 2026, T-1224).
+      - labels: { module: http_2xx, box: srv2, kind: link-server }
+        targets: [https://r-api.the-local.one/.well-known/apple-app-site-association]
 
       # srv2's shared services (2.x: no /health/ready yet; switch to it when 3.x is live).
       - labels: { module: http_2xx, box: srv2, kind: noc }

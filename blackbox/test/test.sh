@@ -72,27 +72,63 @@ check health_dsp_empty 10-dsp-coop-none-only.json 1
 check health_dsp_empty 09-dsp-empty-and-osrm-down.json 0
 check health_dsp_empty 03-hub-dsp-none.json 0
 check health_dsp_empty 01-healthy.json 1
+# 3.x bodies (22 to 36) carry no errorCode, so the silences that go by reason code no longer fit them
+check health_hub_dsp_none 22-3x-hub-no-dsp.json 0
+check health_dsp_empty 27-3x-dsp-empty.json 0
+# health_dsp_empty_by_id: dev1b's DSP
+check health_dsp_empty_by_id 27-3x-dsp-empty.json 1
+check health_dsp_empty_by_id 28-3x-dsp-empty-and-osrm-down.json 0
+check health_dsp_empty_by_id 32-3x-dsp-empty-no-overall-status.json 0
+check health_dsp_empty_by_id 34-3x-dsp-empty-optional-unhealthy.json 1
+check health_dsp_empty_by_id 36-3x-dsp-empty-item-no-isrequired.json 0
+check health_dsp_empty_by_id 25-3x-hub-healthy.json 1
+check health_dsp_empty_by_id 33-healthy-empty-items.json 1
+check health_dsp_empty_by_id 22-3x-hub-no-dsp.json 0
+check health_dsp_empty_by_id 13-not-json.txt 0
+# health_hub_no_dsp: the store reviewers' Hub
+check health_hub_no_dsp 22-3x-hub-no-dsp.json 1
+check health_hub_no_dsp 23-3x-hub-no-dsp-no-coop.json 0
+check health_hub_no_dsp 24-3x-hub-no-dsp-db-down.json 0
+check health_hub_no_dsp 25-3x-hub-healthy.json 1
+check health_hub_no_dsp 26-3x-hub-coop-sync-missed.json 1
+check health_hub_no_dsp 30-3x-hub-no-dsp-optional-unhealthy.json 1
+check health_hub_no_dsp 31-3x-hub-item-no-isrequired.json 0
+check health_hub_no_dsp 33-healthy-empty-items.json 1
+check health_hub_no_dsp 13-not-json.txt 0
+# health_trading: Eat Me's Hub, Degraded fails too
+check health_trading 25-3x-hub-healthy.json 1
+check health_trading 26-3x-hub-coop-sync-missed.json 0
+check health_trading 22-3x-hub-no-dsp.json 0
+check health_trading 29-3x-hub-healthy-optional-unhealthy.json 1
+check health_trading 13-not-json.txt 0
+# health_strict on a 3.x DSP: the lasting "sync is stale" (Degraded) passes, an empty DSP does not
+check health_strict 35-3x-dsp-coop-sync-stale.json 1
+check health_strict 27-3x-dsp-empty.json 0
 # health_ready (3.x)
 check health_ready 14-ready.json 1 -
 check health_ready 15-not-ready.json 0 -
 
 # bodies that must fail every health module, silenced or not (nothing explains them, so nothing is silenced)
-for m in health_strict health_hub_dsp_none health_hub_dsp_none_coop_none health_dsp_empty; do
+for m in health_strict health_hub_dsp_none health_hub_dsp_none_coop_none health_dsp_empty health_dsp_empty_by_id health_hub_no_dsp health_trading; do
   check "$m" 16-no-overall-status.json 0
   check "$m" 21-empty-object.json 0
 done
 # an Unhealthy body with no items, or with items that name no id or status, is not silenced by any module
-for m in health_hub_dsp_none health_hub_dsp_none_coop_none health_dsp_empty; do
+for m in health_hub_dsp_none health_hub_dsp_none_coop_none health_dsp_empty health_dsp_empty_by_id health_hub_no_dsp; do
   check "$m" 17-unhealthy-empty-items.json 0
   check "$m" 18-unhealthy-no-items-field.json 0
   check "$m" 19-unhealthy-item-no-id.json 0
   check "$m" 20-unhealthy-item-no-status.json 0
 done
 check health_strict 17-unhealthy-empty-items.json 0
+check health_trading 17-unhealthy-empty-items.json 0
 
 # a target that is down or answers non-200 is NOT an unhealthy body: success 0, cel 0 (the "not answering" rule owns it)
 check health_strict no-such-fixture.json 0 0
 check health_hub_dsp_none no-such-fixture.json 0 0
+check health_dsp_empty_by_id no-such-fixture.json 0 0
+check health_hub_no_dsp no-such-fixture.json 0 0
+check health_trading no-such-fixture.json 0 0
 check health_ready no-such-fixture.json 0 -
 
 echo "$pass passed, $fail failed"
