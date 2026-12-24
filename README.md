@@ -408,8 +408,9 @@ The phone gets the orders' links (each ends in the order number) and, from Grafa
 
 - **Not set up:** as before. **A key missing:** as before for mail and chat; the log says `NOT REACHED`, and Pushover refuses each try (it still receives the links). **A wrong key:** as before for mail and chat; it shows only in Grafana's log (`ON` cannot tell). Nothing watches it: see one arrive again now and then.
 - **After changing a key:** `sudo docker restart grafana`.
+- **Pushover's free limit** is 10,000 messages a month for the account that owns our application, shared by everything we send (pushover.net/api, read 24 Dec). One list every 30 minutes all month is about 1,440.
 - **Way back:** take the line out of `.env` and run step 3's command: the phone entries are removed, the mail entries stay. Do this **before** going back on the courier or held-order alerts. Never delete `local-fleet-person.yaml` under this `docker-compose.yml`: the container then cannot start.
-- **Proof:** `python3 ops/fleet-person-proof.py` (as for `ops/duty-person-proof.py`, which it builds on; about 45 minutes, never timed).
+- **Proof:** `python3 ops/fleet-person-proof.py` (as for `ops/duty-person-proof.py`, which it builds on; about half an hour, never timed).
 
 ## A person as second receiver of our own alerts (Local)
 
