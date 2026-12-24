@@ -60,16 +60,16 @@ services:
         # stand-in values only keep Grafana starting.
         read_value() { if [ -f "$$1" ] && [ -r "$$1" ]; then tr -d '[:space:]' < "$$1"; fi; }
         DUTY_PERSON_TO="$$(read_value /etc/grafana/provisioning/secrets/duty-person-to)"
-        DUTY_PERSON_KEY=[REDACTED:DUTY_PERSON_KEY] /etc/grafana/provisioning/secrets/duty-person-key)"
-        if [ -n "$$DUTY_PERSON_TO" ] && [ -n "$$DUTY_PERSON_KEY" ]; then
+        DUTY_PERSON_SENDER="$$(read_value /etc/grafana/provisioning/secrets/duty-person-sender)"
+        if [ -n "$$DUTY_PERSON_TO" ] && [ -n "$$DUTY_PERSON_SENDER" ]; then
           export DUTY_PERSON_ON='.+'
         else
           export DUTY_PERSON_ON=duty-person-not-set
           DUTY_PERSON_TO=not-set
-          DUTY_PERSON_KEY=[REDACTED:DUTY_PERSON_KEY]
-          echo "the duty person is NOT reached: duty-person-to and duty-person-key are not both in place"
+          DUTY_PERSON_SENDER=not-set
+          echo "the duty person is NOT reached: duty-person-to and duty-person-sender are not both in place"
         fi
-        export DUTY_PERSON_TO DUTY_PERSON_KEY
+        export DUTY_PERSON_TO DUTY_PERSON_SENDER
         exec /run.sh
     ports:
       - "127.0.0.1:3005:3000"

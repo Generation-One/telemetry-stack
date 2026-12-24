@@ -4,9 +4,9 @@
 # TO CHANGE HOW THE PERSON IS REACHED, change "type" and "settings" below and keep "name" and "uid". The routes stay.
 # The settings read two values only, whatever the way is:
 #   DUTY_PERSON_TO   the person's own address for that way (Pushover: their user key)
-#   DUTY_PERSON_KEY  our sending key for that way (Pushover: an application token)
+#   DUTY_PERSON_SENDER  our sending key for that way (Pushover: an application token)
 # They come from two files on the server, never from git: grafana/provisioning/secrets/duty-person-to and
-# .../duty-person-key. docker-compose.yml reads them. WITHOUT BOTH, NOTHING IS SENT TO ANYBODY and Grafana runs as
+# .../duty-person-sender. docker-compose.yml reads them. WITHOUT BOTH, NOTHING IS SENT TO ANYBODY and Grafana runs as
 # before (README, "A person as second receiver").
 #
 # NEVER restart a Grafana with this file in a container made from an older docker-compose.yml: the two values are then
@@ -24,8 +24,8 @@ contactPoints:
         type: pushover
         disableResolveMessage: false
         settings:
-          userKey: [REDACTED:userKey]
-          apiToken: [REDACTED:apiToken]
+          userKey: '$__env{DUTY_PERSON_TO}'
+          apiToken: '$__env{DUTY_PERSON_SENDER}'
           priority: '2'       # emergency: rings until acknowledged
           okPriority: '-1'    # "it is over" makes no sound
           retry: '60'
@@ -42,8 +42,8 @@ contactPoints:
         type: pushover
         disableResolveMessage: false
         settings:
-          userKey: [REDACTED:userKey]
-          apiToken: [REDACTED:apiToken]
+          userKey: '$__env{DUTY_PERSON_TO}'
+          apiToken: '$__env{DUTY_PERSON_SENDER}'
           priority: '0'
           okPriority: '-1'
           uploadImage: false
