@@ -5,19 +5,28 @@ For each variant it starts a THROWAWAY Grafana (image, environment and start com
 mail catcher that requires STARTTLS and the exact login and key, and a receiver in place of our alert chat, all next to a
 throwaway Loki on a Docker network with NO ROUTE OUT. It pushes made-up log lines and prints who got what.
 
-  shipped, unconfigured, no-key, no-address, broken-query, lost-loki, way-back   must be GREEN
-  off-*   one protection removed; must be RED, and red for the stated reason
+  shipped, unconfigured, no-key, no-address, broken-query, lost-loki, way-back, digest   must be GREEN
+  off-*   one protection removed (of the rules, the routing, or this proof's own wait); must be RED, for the stated reason
+
+NOTHING IS PUSHED UNTIL GRAFANA USES THE ROUTING FROM THE FILES (wait_routing): for up to a minute after its health
+check answers it still runs its built-in routing, which mails everything to grafana-default-email. EVERY VARIANT THAT
+PUSHES SHOWS IT: Grafana's own log must say it applied that routing before the first line was pushed, and both times are
+printed. Where that is not shown the variant is RED (off-routing-wait pushes without the wait and must be). A mail to
+anyone but the fleet's person or the tester, at or after that time, is a failure of its own. Each variant's Grafana log,
+mails and chat messages are written to the --save folder before its containers go, green or red.
 
 lost-loki: a held order is mailed, leaves the window, and only then Loki is stopped: the fleet must not hear of it again.
 way-back: Grafana is started with these files, then again on the SAME data as README "Way back" says (the alerting files
 from before this change, taken from git, plus ops/held-order-way-back.yaml): the rule and contact points must be gone.
+It pushes nothing and has no Loki, so its rules fail at once: its mails are kept but not judged.
 
-usage: held-order-email-proof.py [--only v1,v2] [--batch N] [--data-from DIR] [--keep]
+usage: held-order-email-proof.py [--only v1,v2] [--batch N] [--data-from DIR] [--keep] [--save DIR]
   --data-from  start each Grafana from a copy of this Grafana data folder (a copy of the real database: run as root, on
-               the server that has it). Without it the database is empty.
+               the server that has it). Without it the database is empty. Only for a database that does not yet hold these
+               files' routing: on one that does, nothing new is applied, and every variant that pushes is RED.
 Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
 """
-import argparse, html, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
+import argparse, calendar, html, json, os, re, shutil, signal, subprocess, sys, tempfile, time, urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TAG = 't1223-proof'
@@ -106,6 +115,10 @@ def off_key_guard(f):
 def off_address_semicolon(f):
     f[HELD] = cut(cut(f[HELD], "{HELD_ORDER_EMAIL_LIVE};'", "{HELD_ORDER_EMAIL_LIVE}'"), "{HELD_ORDER_EMAIL_TEST};'", "{HELD_ORDER_EMAIL_TEST}'")
 
+# Only a Grafana whose log shows the routing applied AFTER a line was pushed gives these words: a log that no longer
+# says "applied" at all does not, so the switch-off cannot pass because the check itself stopped seeing anything.
+NOT_IN_USE = 'not in use at the push: Grafana applied it at'
+
 # name: (change, settings, mode, words a switch-off must be red with)
 VARIANTS = {
     'shipped':               (None,                  'full',        'normal', None),
@@ -120,14 +133,15 @@ VARIANTS = {
     'off-slot':              (off_slot,              'full',        'many',   'before the next hourly email'),
     'off-held-filter':       (off_held_filter,       'full',        'normal', 'split-missing: fleet email'),
     'off-route':             (off_route,             'full',        'normal', 'live-held: fleet email'),
-    'off-fleet-filter':      (off_fleet_filter,      'full',        'normal', 'other-live-fleet: fleet email'),
+    'off-fleet-filter':      (off_fleet_filter,      'full',        'normal', 'other-live-fleet: fleet email count 1, wanted 0'),
     'off-window':            (off_window,            'full',        'normal', 'live-held-60min'),
     'off-top-route':         (off_top_route,         'full',        'normal', 'top route'),
-    'off-fault-guard':       (off_fault_guard,       'full',        'broken', 'unexpected email'),
+    'off-fault-guard':       (off_fault_guard,       'full',        'broken', 'mailed about the held rule'),
     'off-key-guard':         (off_key_guard,         'no-key',      'nomail', 'did not start'),
     'off-address-semicolon': (off_address_semicolon, 'no-address',  'nomail', 'did not start'),
-    'off-error-state':       (off_error_state,       'full',        'lost',   'mailed again'),
+    'off-error-state':       (off_error_state,       'full',        'lost',   'mailed again after Loki stopped'),
     'off-way-back-file':     (off_way_back,          'full',        'back',   'still there'),
+    'off-routing-wait':      (None,                  'full',        'early',  NOT_IN_USE),
 }
 
 # ---------------------------------------------------------------- docker
@@ -151,7 +165,96 @@ def http(url, data=None, headers=None, timeout=10):
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.status, r.read()
 
+# ---------------------------------------------------------------- shared by the alert proofs that load this file
+def logs(container):
+    """A container's whole log, stdout and stderr in the order docker gives them."""
+    return subprocess.run(DOCKER + ['logs', container], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace').stdout
+
+def when(stamp):
+    """Epoch seconds of an RFC 3339 stamp, as Grafana's log and the mail catcher write it. None if it is not one."""
+    m = re.match(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)$', stamp or '')
+    if not m: return None
+    t = calendar.timegm(time.strptime(m.group(1), '%Y-%m-%dT%H:%M:%S')) + float(m.group(2) or 0)
+    zone = m.group(3)
+    if zone != 'Z':
+        t -= (1 if zone[0] == '+' else -1) * (int(zone[1:3]) * 3600 + int(zone[-2:]) * 60)
+    return t
+
+def clock(t): return time.strftime('%H:%M:%S', time.gmtime(t)) + '.%03dZ' % int(t % 1 * 1000)
+
+def routing_since(said):
+    """When Grafana took the routing from the files, by its own log: its first "Applying new configuration to
+    Alertmanager" after it finished reading them. None if the log does not show it."""
+    at = said.rfind('finished to provision alerting')
+    if at < 0: return None
+    for line in said[at:].splitlines()[1:]:
+        if 'Applying new configuration to Alertmanager' in line:
+            stamp = re.search(r'\bt=(\S+)', line)
+            return when(stamp.group(1)) if stamp else None
+    return None
+
+def wait_routing(container, seconds=300):
+    """The wait between "Grafana answers" and the first pushed line. Grafana 12.3.0 answers its health check before it
+    USES the routing from the files: provisioning only writes it to the database, and the running Alertmanager takes it
+    at its next sync (every 60 s). The time it took it, or None after `seconds` or when Grafana stops."""
+    end = time.time() + seconds
+    while time.time() < end:
+        since = routing_since(logs(container))
+        if since:
+            return since
+        if not running(container):
+            return None
+        time.sleep(5)
+    return None
+
+def routing_shown(since, sent):
+    """(the line to print, failures): was the routing from the files in use when the first line was pushed (sent)?
+    since: what wait_routing gave. Not shown is a failure, never a pass."""
+    if since and since < sent:
+        return 'routing from the files in use since %s, first line pushed %s' % (clock(since), clock(sent)), []
+    why = ('Grafana applied it at %s, the first line was pushed at %s' % (clock(since), clock(sent)) if since
+           else "Grafana's log does not show that it was applied")
+    return 'routing from the files NOT SHOWN in use at the push', ['the routing from the files was not in use at the push: ' + why]
+
+def strangers(got, ours=(LIVE_TO, TEST_TO)):
+    """The mails that went to anyone but the fleet's person or the tester, or to nobody we can name."""
+    return [m for m in got if not m['to'] or any(a not in ours for a in m['to'])]
+
+def stranger_faults(got, since=None):
+    """One failure line for mail to a stranger. Mail sent before our routing came into use (since) was the built-in
+    routing's and is not judged: a rule that fails from its first evaluation can get that far."""
+    odd = [m for m in strangers(got) if not since or (when(m['at']) or since) >= since]
+    if not odd: return []
+    return ['mail to a stranger: %d, to %s, %s' % (len(odd), sorted({a for m in odd for a in m['to']}), [m['subject'] for m in odd][:3])]
+
+def keep_one(out, grafana, get_mails, posts):
+    """Writes one variant's Grafana log (added to), mails and chat messages into out. Never ends the run."""
+    os.makedirs(out, exist_ok=True)
+    def mail_file():
+        got = get_mails()   # read first: a failed read must not empty what an earlier one wrote
+        with open(out + '/mails.json', 'w') as f: json.dump(got, f, indent=1)
+    def log_file():
+        with open(out + '/grafana.log', 'a') as f: f.write(logs(grafana))
+    for what, write_it in (('log', log_file), ('mails', mail_file), ('chat', lambda: shutil.copytree(posts, out + '/chat', dirs_exist_ok=True))):
+        try:
+            write_it()
+        except (Exception, SystemExit) as e:
+            print('could not keep the %s of %s: %s' % (what, out, e))
+
+STARTED = []   # (variant, its work folder) of every variant whose containers are up
+KEPT = ['']    # where keep() writes: the --save folder, or a new temporary one
+
+def keep(net):
+    if STARTED and not KEPT[0]:   # a proof that borrows these helpers, with a main() of its own
+        KEPT[0] = tempfile.mkdtemp(prefix=TAG + '-kept-')
+        print('logs, mails and chat messages are kept in', KEPT[0])
+    for v, work in STARTED:
+        keep_one(os.path.join(KEPT[0], os.path.basename(os.path.dirname(work)) + '-' + v), '%s-%s-grafana' % (TAG, v),
+                 lambda: mails(v, net), work + '/www/posts')
+
 def clean(net):
+    keep(net)   # what each variant did is written out BEFORE its containers go
+    del STARTED[:]
     ids = subprocess.run(DOCKER + ['ps', '-aq', '--filter', 'label=' + TAG], capture_output=True, text=True).stdout.split()
     if ids: subprocess.run(DOCKER + ['rm', '-f', '-v'] + ids, capture_output=True)
     subprocess.run(DOCKER + ['network', 'rm', net], capture_output=True)
@@ -219,6 +322,7 @@ def start_variant(v, base, net, data_from, volume=None):
     run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=mail-' + v,
          '-keyout', certs + '/key.pem', '-out', certs + '/cert.pem'])
     os.chmod(certs, 0o755); os.chmod(certs + '/key.pem', 0o644); os.chmod(certs + '/cert.pem', 0o644)
+    STARTED.append((v, work))
     common = ['--network', net, '--label', TAG]
     d('run', '-d', '--name', '%s-%s-chat' % (TAG, v), *common, '--network-alias', 'chat-' + v, '--memory', '64m',
       '--entrypoint', '/bin/httpd', '-v', www + ':/www', HTTPD_IMAGE, '-f', '-p', '8080', '-h', '/www')
@@ -267,7 +371,9 @@ def push(loki, names, ages=None, cases=CASES, ids=IDS):
             rec = {'timeUnixNano': ts, 'observedTimeUnixNano': ts, 'severityNumber': 21, 'severityText': 'Fatal',
                    'body': {'stringValue': line}, 'attributes': [attr('scope_name', SCOPE[code]), attr('OrderId', ids[name])]}
             resources.append({'resource': {'attributes': res}, 'scopeLogs': [{'scope': {'name': SCOPE[code]}, 'logRecords': [rec]}]})
+    sent = time.time()
     http('http://%s:3100/otlp/v1/logs' % loki, json.dumps({'resourceLogs': resources}).encode(), {'Content-Type': 'application/json'})
+    return sent
 
 def chat_alerts(base, v):
     out, posts = [], os.path.join(base, v, 'www', 'posts')
@@ -290,8 +396,8 @@ def mails(v, net):
             plain = re.sub(r'(?s)<(style|head)\b.*?</\1>|<!--.*?-->', ' ', body)
             plain = html.unescape(re.sub(r'<br\s*/?>', '\n', plain))
             text = '\n'.join(l.strip() for l in re.sub(r'<[^>]+>', ' ', plain).splitlines() if l.strip())
-        out.append({'to': [a['Address'] for a in (full.get('To') or []) + (full.get('Bcc') or [])], 'subject': full.get('Subject', ''),
-                    'text': text, 'html': body})
+        out.append({'id': m['ID'], 'at': m.get('Created'), 'to': [a['Address'] for a in (full.get('To') or []) + (full.get('Bcc') or [])],
+                    'subject': full.get('Subject', ''), 'text': text, 'html': body})
     return out
 
 def go_back(v, base, net):
@@ -311,6 +417,7 @@ def go_back(v, base, net):
     time.sleep(20)
     rules, points = there()
     if HELD_TITLE not in rules or len(points) != 2: return ['nothing to take back: the new files were not loaded'], []
+    keep(net)
     d('rm', '-f', name)
     added = run(['git', '-C', REPO, 'log', '--diff-filter=A', '--format=%H', '--', HELD]).split()[-1]
     alerting = work + '/provisioning/alerting'
@@ -329,8 +436,9 @@ def go_back(v, base, net):
     if len([r for r in rules if r.startswith('Local Critical')]) != 6: bad.append('our alerts: not 6 Critical rules after the way back')
     return bad, []
 
-def judge(v, base, net, up):
-    """Returns (list of failures, lines 'who got what')."""
+def judge(v, base, net, up, since=None, before=()):
+    """Returns (list of failures, lines 'who got what'). since: see stranger_faults. before (lost only): the ids of the
+    mails already sent when Loki was stopped."""
     change, settings, mode, _ = VARIANTS[v]
     name = '%s-%s-grafana' % (TAG, v)
     if not up:
@@ -351,15 +459,21 @@ def judge(v, base, net, up):
     if settings == 'no-key':
         p = subprocess.run(DOCKER + ['logs', name], capture_output=True, text=True)
         if 'held-order mail is OFF' not in p.stdout + p.stderr: bad.append('no "held-order mail is OFF" line in the log')
-    chat, got = chat_alerts(base, v), mails(v, net)
+    chat, every = chat_alerts(base, v), mails(v, net)
+    bad += stranger_faults(every, since)
+    got = [m for m in every if not strangers([m])]   # from here on only mail to the fleet's person or the tester counts
     fleet_in_chat = [a for a in chat if a['labels'].get('team') == 'fleet']
     if mode == 'broken' and not fleet_in_chat: bad.append('our chat did not hear that the held rule fails')
     if mode not in ('broken', 'lost') and fleet_in_chat: bad.append('a fleet alert reached our chat')
+    # A broken query lists no order, so any mail to the fleet is about the rule's own failure: only a missing route does that.
+    if mode == 'broken' and got: bad.append('the fleet was mailed about the held rule\'s own failure (%d emails)' % len(got))
     if mode == 'lost':
-        n = sum(1 for m in got if IDS['live-held'] in m['text'] + m['html'])
-        if n == 0: bad.append('the held order was never mailed, so nothing is proved')
-        if n > 1: bad.append('a cleared order was mailed again when the query failed (%d emails)' % n)
-        if len(got) != n: bad.append('unexpected email: %d other' % (len(got) - n))
+        held = [m for m in got if LIVE_TO in m['to'] and IDS['live-held'] in m['text'] + m['html']]
+        first, again = [m for m in held if m['id'] in before], [m for m in held if m['id'] not in before]
+        if not first: bad.append('the held order was never mailed, so nothing is proved')
+        if len(first) > 1: bad.append('the held order was mailed %d times before Loki stopped' % len(first))
+        if again: bad.append('the cleared order was mailed again after Loki stopped (%d emails)' % len(again))
+        if len(got) != len(held): bad.append('unexpected email: %d other' % (len(got) - len(held)))
         if not fleet_in_chat: bad.append('our chat did not hear that the held rule fails')
         return bad, table
     for case, (env, tenant, age, _line, want, want_chat) in CASES.items():
@@ -367,7 +481,8 @@ def judge(v, base, net, up):
         if mode != 'normal': want = None
         mine = [m for m in got if i in m['text'] or i in m['html']]
         heard = [a for a in chat if a['labels'].get('alertname', '').startswith('Local Critical') and i in a['labels'].get('event', '')]
-        who = ', '.join(sorted({'live person' if LIVE_TO in m['to'] else 'tester' if TEST_TO in m['to'] else 'SOMEONE ELSE' for m in mine})) or '-'
+        who = ', '.join(sorted({'live person' if LIVE_TO in m['to'] else 'tester' if TEST_TO in m['to'] else 'SOMEONE ELSE'
+                                for m in every if i in m['text'] or i in m['html']})) or '-'
         table.append('  %-18s fleet email: %-14s our chat: %s' % (case, who, 'yes' if heard else '-'))
         if bool(heard) != want_chat: bad.append('%s: our chat %s' % (case, 'did not hear of it' if want_chat else 'heard of it (too old for the window)'))
         if len(mine) != (1 if want else 0):
@@ -388,15 +503,14 @@ def judge(v, base, net, up):
         table.append('  --- the live email ---\n  Subject: %s\n  %s' % (first['subject'], first['text'].replace('\n', '\n  ')))
     return bad, table
 
-def many(net, loki, batch, up):
+def many(net, loki, batch, up, since):
     """Ten orders held at once make ONE email that lists all ten. An eleventh, logged once, waits for the next hourly
-    email and is in it. Returns {variant: (failures, [])}."""
+    email and is in it. Returns ({variant: (failures, [])}, when the first ten were pushed)."""
     res = {v: ([] if up[v] else ['grafana did not start'], []) for v in batch}
     names = list(MANY)
     has = lambda m, name: MANY_IDS[name] in m['text'] + m['html']
     live = lambda v: [m for m in mails(v, net) if LIVE_TO in m['to']]
-    start = time.time()
-    push(loki, names[:10], cases=MANY, ids=MANY_IDS)
+    start = push(loki, names[:10], cases=MANY, ids=MANY_IDS)
     print('batch', batch, ': ten held lines pushed, waiting 200 s')
     time.sleep(200)
     for v in batch:
@@ -417,29 +531,38 @@ def many(net, loki, batch, up):
             got = live(v)
             if len(got) != 2: res[v][0].append('after an hour: %d emails, wanted 2' % len(got))
             elif not any(has(m, names[10]) for m in got): res[v][0].append('the eleventh order never got its email')
-    return res
+    for v in batch:
+        if up[v]: res[v][0].extend(stranger_faults(mails(v, net), since.get(v)))
+    return res, start
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only'); ap.add_argument('--batch', type=int, default=5); ap.add_argument('--data-from'); ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--save')
     a = ap.parse_args()
     names = a.only.split(',') if a.only else list(VARIANTS)
     if any(n not in VARIANTS for n in names): raise SystemExit('unknown variant; known: ' + ', '.join(VARIANTS))
+    def stop(sig, frame):   # `timeout -s INT` signals twice: the second must not cut short the saving in "finally"
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGINT, stop)
     if subprocess.run(['docker', 'info'], capture_output=True).returncode: DOCKER[:0] = ['sudo', '-n']
     d('info', '--format', '{{.ServerVersion}}')
     base = tempfile.mkdtemp(prefix=TAG + '-'); os.chmod(base, 0o755)
+    KEPT[0] = a.save or tempfile.mkdtemp(prefix=TAG + '-kept-')
+    os.makedirs(KEPT[0], exist_ok=True)
     net, results = TAG + '-net', {}
-    print('repo', REPO, '| work', base)
+    shown, unshown = {}, set()   # per variant that pushed: what shows the routing was in use; those where nothing does
+    print('repo', REPO, '| work', base, '| logs, mails and chat messages are kept in', KEPT[0])
     try:
         back = [v for v in names if VARIANTS[v][2] == 'back']
         for v in back:
             clean(net)
             d('network', 'create', '--internal', net)
             results[v] = go_back(v, os.path.join(base, v + '-back'), net)
-        normal = [v for v in names if VARIANTS[v][2] not in ('lost', 'back', 'many')]
-        lost = [v for v in names if VARIANTS[v][2] == 'lost']
-        digest = [v for v in names if VARIANTS[v][2] == 'many']
-        batches = [normal[i:i + a.batch] for i in range(0, len(normal), a.batch)] + ([lost] if lost else []) + ([digest] if digest else [])
+        normal = [v for v in names if VARIANTS[v][2] not in ('lost', 'back', 'many', 'early')]
+        alone = [[v for v in names if VARIANTS[v][2] == mode] for mode in ('lost', 'many', 'early')]
+        batches = [normal[i:i + a.batch] for i in range(0, len(normal), a.batch)] + [b for b in alone if b]
         for n, batch in enumerate(batches):
             clean(net)
             d('network', 'create', '--internal', net)
@@ -463,40 +586,69 @@ def main():
                 if up[v]:   # no run() here: a container that has just stopped is judged below, it must not end the run
                     said = subprocess.run(DOCKER + ['exec', '%s-%s-grafana' % (TAG, v), 'grafana', 'server', '-v'], capture_output=True, text=True)
                     print(v, 'grafana', said.stdout.strip() or said.stderr.strip()[-200:])
-            if VARIANTS[batch[0]][2] == 'many':
-                results.update(many(net, loki, batch, up))
-                continue
-            if VARIANTS[batch[0]][2] == 'lost':
-                # 150 s short of the 90 minute window: mailed at once, gone from the window two evaluations later.
-                push(loki, ['live-held'], ages={'live-held': 90 * 60 - 150})
-                print('batch', batch, ': one held line pushed, waiting 420 s, then stopping Loki for 360 s')
-                time.sleep(420)
-                d('stop', TAG + '-loki')
-                time.sleep(360)   # more than one group interval, so a repeat cannot still be waiting to go out
+            mode, since, before = VARIANTS[batch[0]][2], {}, {}
+            alive = [v for v in batch if up[v] and running('%s-%s-grafana' % (TAG, v))]
+            if mode != 'early':   # "early" is the switch-off: it pushes without this wait
+                for v in alive:
+                    since[v] = wait_routing('%s-%s-grafana' % (TAG, v))
+                    if not since[v]: continue
+                    # Nothing is pushed yet. Only a failing rule can have sent mail, through Grafana's built-in routing.
+                    said = [m for m in strangers(mails(v, net)) if (when(m['at']) or since[v]) < since[v]]
+                    if said: print(v, 'before our routing was in use, mailed by the built-in one (not judged):', [(m['to'], m['subject']) for m in said])
+                alive = [v for v in alive if running('%s-%s-grafana' % (TAG, v))]   # one that has stopped did not start
+            if mode == 'many':
+                res, sent = many(net, loki, batch, up, since)
+                results.update(res)
+            elif mode == 'early':
+                sent = push(loki, ['live-held'])
+                print('batch', batch, ': pushed as soon as Grafana answered, without the wait for its routing')
+                for v in batch:
+                    if v in alive: since[v] = wait_routing('%s-%s-grafana' % (TAG, v))
+                    results[v] = ([] if v in alive else ['grafana did not start'], [])
             else:
-                push(loki, list(CASES))
-                print('batch', batch, ': lines pushed, waiting 200 s')
-                time.sleep(200)
-            for v in batch:
-                results[v] = judge(v, os.path.join(base, str(n)), net, up[v] and running('%s-%s-grafana' % (TAG, v)))
+                if mode == 'lost':
+                    # 150 s short of the 90 minute window: mailed at once, gone from the window two evaluations later.
+                    sent = push(loki, ['live-held'], ages={'live-held': 90 * 60 - 150})
+                    print('batch', batch, ': one held line pushed, waiting 420 s, then stopping Loki for 360 s')
+                    time.sleep(420)
+                    before = {v: {m['id'] for m in mails(v, net)} for v in batch}
+                    d('stop', TAG + '-loki')
+                    time.sleep(360)   # more than one group interval, so a repeat cannot still be waiting to go out
+                else:
+                    sent = push(loki, list(CASES))
+                    print('batch', batch, ': lines pushed, waiting 200 s')
+                    time.sleep(200)
+                for v in batch:
+                    results[v] = judge(v, os.path.join(base, str(n)), net, up[v] and running('%s-%s-grafana' % (TAG, v)),
+                                       since.get(v), before.get(v, set()))
+            for v in alive:
+                shown[v], why = routing_shown(since.get(v), sent)
+                print(v + ':', shown[v])
+                if why:
+                    unshown.add(v)
+                    results[v][0][:0] = why
     finally:
         clean(net)
         if not a.keep: shutil.rmtree(base, ignore_errors=True)
     wrong = 0
     for v in VARIANTS:
         if v not in results:
-            print('\nNOT RUN  ' + v); continue
+            print('\nNOT RUN  %s' % v); continue
         bad, table = results[v]
         must = VARIANTS[v][3]
-        if must is None:
+        if v in unshown and must != NOT_IN_USE:   # red whatever else it shows: a switch-off red for its own words too
+            ok, word = False, 'RED: the routing from the files was not shown in use at the push'
+        elif must is None:
             ok, word = not bad, 'GREEN' if not bad else 'RED (wanted green)'
         else:
             ok = any(must in b for b in bad)
             word = 'RED, as it must be' if ok else 'NOT RED FOR "%s" (the switch-off proves nothing)' % must
         wrong += not ok
         print('\n%s  %s: %s' % ('ok  ' if ok else 'FAIL', v, word))
+        if v in shown: print('   ' + shown[v])
         if v == 'shipped': print('\n'.join(table))
-        for b in bad[:12]: print('   -', b)
+        for b in bad: print('   -', b)
+    print('\nlogs, mails and chat messages of every variant:', KEPT[0])
     ran = len(results)
     print('\n%d of %d variants run, %d wrong' % (ran, len(VARIANTS), wrong))
     sys.exit(1 if wrong or ran < len(VARIANTS) else 0)
