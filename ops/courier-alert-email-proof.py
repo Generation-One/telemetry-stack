@@ -150,7 +150,7 @@ def judge(v, base, net, up):
             if m['subject'].startswith('TEST') != (want == 'test'): bad.append('%s: wrong subject %r' % (case, m['subject']))
             link = '%s/#/orders/%s' % (H.LINK[tenant], i)
             if link not in m['text'] and link not in m['html']: bad.append('%s: the link %s is not in the email' % (case, link))
-            times = m['text'].count('/orders/' + i)
+            times = (m['html'] or m['text']).count('/orders/' + i)   # as Grafana sent it, not a converted copy
             if times != 1: bad.append('%s: the order is listed %d times' % (case, times))
             if 'DSP_ORDER' in m['text'] + m['html']: bad.append('%s: the log line is in the email' % case)
     other = [m['subject'] for m in got if SUBJECT not in m['subject']]
