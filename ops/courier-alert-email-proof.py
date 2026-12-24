@@ -90,7 +90,7 @@ VARIANTS = {
     'off-query-fleet':       (off_query_fleet, 'full',       'normal', 'a fleet-courier alert reached our chat'),
     'off-both-fleet':        (off_both_fleet,  'full',       'normal', 'demo-7713: fleet email'),
     'off-route-fleet':       (off_route_fleet, 'full',       'broken', 'unexpected email'),
-    'off-window':            (off_window,      'full',       'normal', 'live-7713-8min'),
+    'off-window':            (off_window,      'full',       'normal', 'live-7713-8min: fleet email count 0'),
     'off-one-per-order':     (off_one_per_order, 'full',     'normal', 'listed 2 times'),
     'off-address-semicolon': (off_semicolon,   'no-address', 'nomail', 'did not start'),
     'off-way-back-file':     (off_way_back,    'full',       'back',   'still there'),
@@ -208,7 +208,7 @@ def later(net, loki, base, batch, started, up):
             if not with_second: res[v][0].append('the second order was not mailed within the next step')
             elif not all(has(m, 'first') for m in with_second): res[v][0].append('the second email does not also list the first order')
         else:
-            if LATER_IDS['second'] not in fleet_posts(os.path.join(base), v): res[v][0].append('the second order did not arrive the new way')
+            if LATER_IDS['second'] not in fleet_posts(base, v): res[v][0].append('the second order did not arrive the new way')
             if with_second: res[v][0].append('the second order was still emailed')
     return res
 

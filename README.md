@@ -329,6 +329,8 @@ Mail goes to the server in `GRAFANA_SMTP_HOST` with STARTTLS required, from `no-
 
 ### Way back
 
+If the courier alerts are in too ("Orders with no courier"), take them back first: the steps below leave their rule behind.
+
 - **Mail only:** set `GRAFANA_SMTP_ENABLED=false` in `.env`, then `sudo docker compose up -d --no-deps grafana`. All other alerts go on.
 - **All of it:** Grafana keeps a provisioned rule and contact point after their file is gone. Set `GRAFANA_SMTP_ENABLED=false` in `.env` and keep the new `docker-compose.yml` (it pins the version that was running). Put the old alerting files back, delete `local-held-order-alerts.yaml`, copy `ops/held-order-way-back.yaml` into `grafana/provisioning/alerting/`, run `sudo docker compose up -d --no-deps --force-recreate grafana`, check Grafana is up, then delete that copy.
 
