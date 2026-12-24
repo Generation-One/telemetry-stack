@@ -17,6 +17,8 @@ how long a probe must be down is set to 0s, so that nobody waits 15 minutes.
   timing          the SHIPPED delays: nothing before 15 minutes, rung after
   blind-lost      the prober stops answering: rung "cannot see", never "is down"
   blind-gone      Prometheus itself unreachable: the same
+  blind-closed    the prober gone while Eat Me is closed: nobody rung
+  short-blind     the SHIPPED delays: the prober gone for 8 minutes and back: nobody rung
   not-set-up      no line in .env: nothing for Pushover, alert-sink logs one line without the alert's text
   files-missing   the line in .env but no files: Grafana starts, chat as before, Pushover accepts nothing
   old-container   the new alerting files in a container made from the old docker-compose.yml: Grafana starts
@@ -148,6 +150,8 @@ SCENARIOS = {
     'timing':     ({'eat-me', 'eat-me-says'}, 'timing', {'down', 'unhealthy', 'prices'}),
     'blind-lost': (set(), 'none', {'blind'}),
     'blind-gone': (set(), 'none', {'blind'}),
+    'blind-closed': (set(), 'none', set()),
+    'short-blind':  (set(), 'none', set()),
 }
 
 # The stand-in: our chat on 8080, Pushover on 443 (TLS), a made-up prober on 9100.
@@ -239,6 +243,8 @@ def off_record_window(f):
 def off_cap_day(f): in_rule(f, 'local-person-sms-cap', ' | cap_today="yes"')
 def off_cap_text(f): in_rule(f, 'local-person-sms-cap', '|= `daily hard cap reached; sends are refused`', '|= `(7532)`')
 def off_blind(f): in_rule(f, 'local-person-blind', 'execErrState: Alerting', 'execErrState: KeepLast')
+def off_blind_muted(f): in_rule(f, 'local-person-blind', '          mute_time_intervals: [eat-me-closed]\n')
+def off_for_blind(f): in_rule(f, 'local-person-blind', 'for: 15m', 'for: 3m')
 def off_mount(f): f[COMPOSE] = H.cut_block(f[COMPOSE], '      - type: bind\n        source: ${DUTY_PERSON_CONTACTS', '      # Eat Me\'s opening hours')
 def off_not_set(f):
     cut(f, COMPOSE, 'export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"',
@@ -270,6 +276,10 @@ VARIANTS = {
     'blind-lost':          (None,              'on',      'new',    'blind-lost', None),
     'blind-gone':          (None,              'on',      'new',    'blind-gone', None),
     'off-blind':           (off_blind,         'on',      'new',    'blind-gone', "not rung for ['blind']"),
+    'blind-closed':        (None,              'on',      'new',    'blind-closed', None),
+    'off-blind-muted':     (off_blind_muted,   'on',      'new',    'blind-closed', "rung for ['blind']"),
+    'short-blind':         (None,              'on',      'new',    'short-blind', None),
+    'off-for-blind':       (off_for_blind,     'on',      'new',    'short-blind', "rung for ['blind']"),
     'opening':             (None,              'on',      'new',    'opening',    None),
     'timing':              (None,              'on',      'new',    'timing',     None),
     'off-for-down':        (off_for_down,      'on',      'new',    'timing',     "rung before 15 minutes for ['down']"),
@@ -297,7 +307,7 @@ VARIANTS = {
     'off-install-both':    (('duty-person-to ] && [ -s', 'duty-person-to ] || [ -s'), None, 'new', 'install', 'one file: the unit already asks'),
 }
 # run one at a time, or with their own waits
-NORMAL = ('all', 'quiet', 'closed', 'blind-lost', 'blind-gone')
+NORMAL = ('all', 'quiet', 'closed', 'blind-lost', 'blind-gone', 'blind-closed')
 
 # ---------------------------------------------------------------- files
 def read(path):
@@ -585,7 +595,7 @@ def chat_faults(work, scenario, files_of):
         if any(a['labels'].get('alertname') in (CHAT_STRIPE, CHAT_RECORD) for a in alerts):
             bad.append('our chat was told of 4 failures or one record line')
     if scenario == 'blind-gone' and not heard(alerts, NA, ''): bad.append('blind: our chat did not hear of it')
-    if scenario == 'blind-lost':
+    if scenario in ('blind-lost', 'blind-closed', 'short-blind'):
         for case, probe in PROBES.items():
             if probe[0] == 'local-probes' and not heard(alerts, NA, probe[1]): bad.append('%s: our chat did not hear of it' % case)
     if [a for a in alerts if a['labels'].get('team') == 'duty-person']: bad.append("a person's rule reached our chat")
@@ -647,7 +657,7 @@ def judge(v, work, net, up):
     if files_of == 'new':
         word = {'on': 'duty person: ON', 'off': 'duty person: OFF', 'nofiles': 'duty person: NOT REACHED'}[settings]
         if word not in log: bad.append('the log does not say "%s"' % word)
-        hours = 'opening hours NOT SET' if scenario != 'closed' else 'duty person: opening hours mon-sun'
+        hours = 'duty person: opening hours mon-sun' if scenario in ('closed', 'blind-closed') else 'opening hours NOT SET'
         if hours not in log: bad.append('the log does not say "%s"' % hours)
     types = contact_types(v, net)
     phone = settings in ('on', 'nofiles') and files_of == 'new'
@@ -682,7 +692,7 @@ def run_batch(batch, base, net, results):
     down, which, _wanted = SCENARIOS[scenario]
     H.clean(net)
     H.d('network', 'create', '--internal', net)
-    loki = start_shared(base, net, down, lost=scenario == 'blind-lost')
+    loki = start_shared(base, net, down, lost=scenario in ('blind-lost', 'blind-closed'))
     works = {}
     for v in batch:
         _, settings, files_of, _, _ = VARIANTS[v]
@@ -690,7 +700,7 @@ def run_batch(batch, base, net, results):
         os.makedirs(works[v], exist_ok=True)
         os.chmod(works[v], 0o755)
         # closed: opens three hours from now
-        text = prepare(v, works[v], settings, files_of, hours=(180, 300) if scenario == 'closed' else None)
+        text = prepare(v, works[v], settings, files_of, hours=(180, 300) if scenario in ('closed', 'blind-closed') else None)
         start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
     up = {v: wait_up(v, net) for v in batch}
     push(loki, lines(which))
@@ -743,6 +753,34 @@ def timed(batch, base, net, results):
             if not any(a['labels'].get('alertname') == NA for a in heard_early[v]): bad.append('our chat had not heard of it before opening')
         bad += who_rang(got, wanted) + phone_faults(works[v], got)
         results[v] = (bad, table_of(got))
+
+def short_blind(batch, base, net, results):
+    """The shipped delays: the prober goes away for 8 minutes and comes back. Our chat hears of it; nobody is rung."""
+    H.clean(net)
+    H.d('network', 'create', '--internal', net)
+    start_shared(base, net, set())
+    works = {}
+    for v in batch:
+        works[v] = os.path.join(base, v)
+        os.makedirs(works[v], exist_ok=True)
+        os.chmod(works[v], 0o755)
+        text = prepare(v, works[v], 'on', 'new', shortened=False)
+        start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
+    up = {v: wait_up(v, net) for v in batch}
+    time.sleep(90)
+    set_probes(base, set(), lost=True)
+    print('batch', batch, ': prober gone, waiting 480 s')
+    time.sleep(480)
+    set_probes(base, set())
+    print('batch', batch, ': prober back, waiting 240 s')
+    time.sleep(240)
+    for v in batch:
+        if not up[v] or not H.running(name_of(v, 'grafana')):
+            results[v] = ([start_failure(v)], [])
+            continue
+        got = rings(works[v])
+        bad = rule_faults(v, net, 'new', 'short-blind') + chat_faults(works[v], 'short-blind', 'new')
+        results[v] = (bad + who_rang(got, set()), table_of(got))
 
 def phases(v, base, net, results):
     """switch-on and way-back: one database, Grafana made again between steps."""
@@ -943,6 +981,9 @@ def main():
             mine = [v for v in names if mode(v) == scenario]
             for n in range(0, len(mine), a.batch):
                 timed(mine[n:n + a.batch], folder('%s-%d' % (scenario, n)), net, results)
+        mine = [v for v in names if mode(v) == 'short-blind']
+        for n in range(0, len(mine), a.batch):
+            short_blind(mine[n:n + a.batch], folder('short-blind-%d' % n), net, results)
         for v in [v for v in names if mode(v) in ('switch', 'back')]:
             phases(v, folder(v + '-run'), net, results)
         for v in [v for v in names if mode(v) == 'badname']:

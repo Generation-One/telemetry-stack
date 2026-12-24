@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the watcher on the server that runs it (osrm-mt-1). Run as root, from this folder:
 #   sudo bash install.sh
-# Needs curl and jq on the server. Run it again after filling or emptying the duty person's two files (README). The webhook URL must already be in /etc/watch-observability/webhook-url
+# Needs curl and jq on the server. Run it again after filling or emptying the duty person's files, or after new opening hours (README). The webhook URL must already be in /etc/watch-observability/webhook-url
 # (root, 0600): see README "Watching the watcher". Safe to run twice.
 # Do not run watch-observability.sh by hand as root before the first systemd run: it would create
 # /var/lib/watch-observability as a plain folder and the unit would then fail (238/STATE_DIRECTORY).
