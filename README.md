@@ -447,7 +447,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 
 ### Changing how the person is reached
 
-For Grafana's alerts: write `grafana/duty-person/<way>.yaml` with the same two contact point names and uids, another `type` and `settings`, name it in `.env`, and recreate Grafana. Routes, rules and the chat stay. A way that needs other values than two needs a line in the start script too (`docker-compose.yml`). For the watcher: the function `tell` in `watch-observability.sh` is the Pushover call, and is the only thing to change there.
+For Grafana's alerts: write `grafana/duty-person/<way>.yaml` with the same two contact point names and uids, another `type` and `settings`, name it in `.env`, and recreate Grafana. Routes, rules and the chat stay. A way that needs other values than two needs a line in the start script too (`docker-compose.yml`). **Then check Grafana came up** (`sudo docker logs grafana`): a contact point file Grafana refuses stops it, and every alert with it. Back: take the `.env` line out and recreate again. For the watcher: the function `tell` in `watch-observability.sh` is the Pushover call, and is the only thing to change there.
 
 ### Way back
 
