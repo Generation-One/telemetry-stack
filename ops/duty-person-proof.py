@@ -211,19 +211,19 @@ VARIANTS = {
     'files-missing':      (None,         'nofiles', 'new',    'normal', None),
     'old-container':      (None,         'off',     'old',    'normal', None),
     'one-file':           (None,         'off',     'one',    'normal', None),
-    'off-one-file':       (off_stand_in, 'off',     'one',    'normal', 'did not start'),
+    'off-one-file':       (off_stand_in, 'off',     'one',    'normal', 'did not start: a route names a missing contact point'),
     'blind':              (None,         'on',      'new',    'blind',  None),
-    'off-continue':       (off_continue, 'on',      'new',    'normal', 'eat-me: our chat did not hear'),
-    'off-test':           (off_test,     'on',      'new',    'normal', 'test-box-down: the person'),
-    'off-demo':           (off_demo,     'on',      'new',    'normal', 'critical-demo: the person'),
-    'off-wake':           (off_wake,     'on',      'new',    'normal', 'eat-me: the person'),
-    'off-team':           (off_team,     'on',      'new',    'normal', 'hand rule: our chat did not hear'),
-    'off-mount':          (off_mount,    'on',      'new',    'normal', 'eat-me: the person'),
-    'off-not-set':        (off_not_set,  'nofiles', 'new',    'normal', 'did not start'),
+    'off-continue':       (off_continue, 'on',      'new',    'normal', 'eat-me: rang the person, but our chat did not hear'),
+    'off-test':           (off_test,     'on',      'new',    'normal', 'test-box-down: the person got priority [0], wanted nothing'),
+    'off-demo':           (off_demo,     'on',      'new',    'normal', 'critical-demo: the person got priority [0], wanted nothing'),
+    'off-wake':           (off_wake,     'on',      'new',    'normal', 'eat-me: the person got priority [0], wanted 2'),
+    'off-team':           (off_team,     'on',      'new',    'normal', 'hand rule: went to the person and not to our chat'),
+    'off-mount':          (off_mount,    'on',      'new',    'normal', 'set up, but the contact points are'),
+    'off-not-set':        (off_not_set,  'nofiles', 'new',    'normal', 'did not start: user key not found'),
     'off-sink':           (off_sink,     'off',     'new',    'normal', "alert text in alert-sink's log"),
-    'off-blind':          (off_blind,    'on',      'new',    'blind',  'blind: the person was not rung'),
+    'off-blind':          (off_blind,    'on',      'new',    'blind',  'blind: the person got a quiet message, not a ring'),
     'lost-probes':        (None,         'on',      'new',    'lost',   None),
-    'off-grouping':       (off_grouping, 'on',      'new',    'lost',   'rings for'),
+    'off-grouping':       (off_grouping, 'on',      'new',    'lost',   '9 rings for 5 servers'),
     'switch-on':          (None,         None,      'new',    'switch', None),
     'way-back':           (None,         None,      'new',    'back',   None),
     'off-way-back-file':  (off_way_back, None,      'new',    'back',   'still there'),
@@ -453,7 +453,11 @@ def judge(v, work, net, up):
     """Returns (failures, lines 'who got what')."""
     _, settings, files_of, mode, _ = VARIANTS[v]
     if not up:
-        return ['grafana did not start: ' + said(name_of(v, 'grafana'))[-900:]], []
+        log = said(name_of(v, 'grafana'))
+        why = 'another reason'
+        if 'user key not found' in log: why = 'user key not found'
+        elif any('local-duty-person' in l and 'does not exist' in l for l in log.splitlines()): why = 'a route names a missing contact point'
+        return ['grafana did not start: %s: %s' % (why, log[-900:])], []
     bad, table = [], []
     rules = rule_names(v, net)
     if len([r for r in rules if r.startswith('Local Critical')]) != 6: bad.append('our alerts: not 6 Critical rules loaded')
@@ -475,7 +479,13 @@ def judge(v, work, net, up):
     if files_of == 'new':
         word = {'on': 'duty person: ON', 'off': 'duty person: OFF', 'nofiles': 'duty person: NOT REACHED'}[settings]
         if word not in log_text: bad.append('the log does not say "%s"' % word)
+    if wanted and not only(contact_types(v, net), 'pushover', 'webhook'):
+        bad.append('set up, but the contact points are %s' % contact_types(v, net))
     if wanted and mode == 'normal':
+        if (NA, 'firing: ' + EAT, RING) in lines and not heard(alerts, NA, EAT):
+            bad.append('eat-me: rang the person, but our chat did not hear of it')
+        if any(a == HAND for a, _line, _p in lines) and not heard(alerts, HAND, ''):
+            bad.append('hand rule: went to the person and not to our chat')
         for case, (_job, address, alert, who) in PROBES.items():
             got = sorted({p for a, line, p in lines if a == alert and line == 'firing: ' + address})
             table.append('  %-20s person: %s' % (case, {2: 'RINGS', 0: 'message', None: '-'}[got[-1] if got else None]))
@@ -489,7 +499,9 @@ def judge(v, work, net, up):
                 bad.append('%s: the person got priority %s, wanted %s' % (case, got or 'nothing', 'nothing' if log[4] is None else log[4]))
         stray = sorted({a for a, _line, _p in lines if a == HAND or 'courier' in a or 'held' in a})
         if stray: bad.append('the person got alerts that are not ours: %s' % stray)
-        if mode == 'blind' and (NA, 'firing: the check itself is failing', RING) not in lines: bad.append('blind: the person was not rung')
+        if mode == 'blind' and (NA, 'firing: the check itself is failing', RING) not in lines:
+            quiet = (NA, 'firing: the check itself is failing', QUIET) in lines
+            bad.append('blind: the person got a quiet message, not a ring' if quiet else 'blind: nothing reached the person')
     elif settings == 'nofiles':
         if not messages: bad.append('nothing was even tried: the person route is not there')
         if any(m.get('accepted') for m in messages): bad.append('Pushover accepted a message without the files')
@@ -777,6 +789,7 @@ def main():
         print('\n%s  %s: %s' % ('ok  ' if ok else 'FAIL', v, word))
         if v in ('person-on', 'lost-probes', 'off-grouping', 'watcher'): print('\n'.join(table))
         for b in bad[:12]: print('   -', b)
+        if len(bad) > 12: print('   - and %d more' % (len(bad) - 12))
     print('\n%d of %d variants run, %d wrong' % (len(results), len(VARIANTS), wrong))
     sys.exit(1 if wrong or len(results) < len(VARIANTS) else 0)
 
