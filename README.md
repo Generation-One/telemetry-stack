@@ -394,7 +394,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | "Not answering": Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet, the move-day test address | **rings** through quiet hours, every minute until acknowledged (Pushover stops after 50 minutes); again every 2 hours while it lasts | without it an order cannot be placed, paid for, cooked or delivered |
 | Grafana cannot read its own probe results for 3 minutes: every address it knows goes to "not answering" at once | **rings** once for each server on the list, and one ordinary message lists the other addresses (the phone cuts a message at 1,024 characters) | nothing is being watched |
 | The alert server itself down (sent by the watcher, not by Grafana) | **rings** | no other alert can be sent |
-| Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message as each starts or ends (those of one rule together, at most one every 5 minutes), and once a day while it lasts | can wait; an order with no courier already goes to the fleet's duty person |
+| Every other live alert: "reports Unhealthy", all Critical log alerts, the delivery co-op, Search, the link server, the other boxes and sign-ins, the watcher's heartbeat | an ordinary message as each starts or ends (those of one rule together, at most one every 5 minutes), and once a day while it lasts | can wait; an order with no courier already goes to the fleet's duty person (by mail only) |
 | Test servers (`env=test`) and the demo fleet | nothing | |
 
 - Ringing is grouped by server, so a server that dies rings once, not once for each thing on it. When one of two broken things on a server comes back, it rings again for the other.
@@ -420,8 +420,10 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 
 ### Roll-out, in this order
 
+**No new Grafana image is pulled here.** Every command below that makes the container again has `--pull never`: if the image is not on the server it stops instead of fetching one (then tell the Platform lead). `sudo docker exec grafana grafana server -v` says 12.3.0 before and after each.
+
 1. **A yes for Pushover** (a new outside company that gets alert text), a person, and a Pushover application of ours (free; the person pays for their app once).
-2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin, and its step 3 checks that pin against the running server first). On the alert server copy `docker-compose.yml`, the whole of `grafana/provisioning/alerting/`, `grafana/duty-person/` and `alert-sink/www/cgi-bin/duty-person` (executable), then `sudo docker compose up -d --no-deps grafana`. The log says `duty person: OFF` and everything else is as before. It needs no person and no yes.
+2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin, and its step 3 checks that pin against the running server first). On the alert server copy `docker-compose.yml`, the whole of `grafana/provisioning/alerting/`, `grafana/duty-person/` and `alert-sink/www/cgi-bin/duty-person` (executable), then `sudo docker compose up -d --no-deps --pull never grafana`. The log says `duty person: OFF` and everything else is as before. It needs no person and no yes.
 3. Put the two files on the alert server, add the `.env` line, run the same command, and check the log says `duty person: ON`.
 4. On the watcher's server copy the new `watch-observability/` folder, run `sudo bash install.sh` in it (it makes the two files, empty, and says `duty person: OFF`), write the two values into them, and run it again: it says `duty person: ON`. With either file empty the watcher's unit is as it was before.
 5. **Do steps 3 and 4 once the moved servers are up, not before** (the move takes servers on the ringing list down on purpose).
@@ -452,8 +454,8 @@ For Grafana's alerts: write `grafana/duty-person/<way>.yaml` with the same two c
 
 ### Way back
 
-- **The person only:** take the line out of `.env`, `sudo docker compose up -d --no-deps grafana`; on the watcher's server empty the two files and run `sudo bash install.sh` again.
-- **All of it** (never delete `local-duty-person.yaml` under the new `docker-compose.yml`: the container then cannot start)**:** Grafana keeps a provisioned contact point after its file is gone. Put the earlier `docker-compose.yml` **and** `local-live-alerts.yaml` back, delete `local-duty-person.yaml`, copy `ops/duty-person-way-back.yaml` into `grafana/provisioning/alerting/`, run `sudo docker compose up -d --no-deps --force-recreate grafana`, check Grafana is up, then delete that copy. Going back on the courier or held-order alerts too: do this first.
+- **The person only:** take the line out of `.env`, `sudo docker compose up -d --no-deps --pull never grafana`; on the watcher's server empty the two files and run `sudo bash install.sh` again.
+- **All of it** (never delete `local-duty-person.yaml` under the new `docker-compose.yml`: the container then cannot start)**:** Grafana keeps a provisioned contact point after its file is gone. Put the earlier `docker-compose.yml` **and** `local-live-alerts.yaml` back, delete `local-duty-person.yaml`, copy `ops/duty-person-way-back.yaml` into `grafana/provisioning/alerting/`, run `sudo docker compose up -d --no-deps --force-recreate --pull never grafana`, check Grafana is up, then delete that copy. Going back on the courier or held-order alerts too: do this first.
 
 ### Proof
 
