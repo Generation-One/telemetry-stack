@@ -421,9 +421,9 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 ### Roll-out, in this order
 
 1. **A yes for Pushover** (a new outside company that gets alert text), a person, and a Pushover application of ours (free; the person pays for their app once).
-2. On the alert server copy `docker-compose.yml`, the whole of `grafana/provisioning/alerting/`, `grafana/duty-person/` and `alert-sink/www/cgi-bin/duty-person` (executable), then `sudo docker compose up -d --no-deps grafana`. The log says `duty person: OFF` and everything else is as before. This can be done at once.
+2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin, and its step 3 checks that pin against the running server first). On the alert server copy `docker-compose.yml`, the whole of `grafana/provisioning/alerting/`, `grafana/duty-person/` and `alert-sink/www/cgi-bin/duty-person` (executable), then `sudo docker compose up -d --no-deps grafana`. The log says `duty person: OFF` and everything else is as before. It needs no person and no yes.
 3. Put the two files on the alert server, add the `.env` line, run the same command, and check the log says `duty person: ON`.
-4. On the watcher's server run `sudo bash install.sh` in `watch-observability/` (it makes the two files, empty, and says `duty person: OFF`), write the two values into them, and run it again: it says `duty person: ON`. With either file empty the watcher's unit is as it was before.
+4. On the watcher's server copy the new `watch-observability/` folder, run `sudo bash install.sh` in it (it makes the two files, empty, and says `duty person: OFF`), write the two values into them, and run it again: it says `duty person: ON`. With either file empty the watcher's unit is as it was before.
 5. **Do steps 3 and 4 once the moved servers are up, not before** (the move takes servers on the ringing list down on purpose).
 6. **See both ways arrive, each confirmed by the person with the time.** Tell them first: both look real. Look at what is firing before you switch on: all of it may reach them at once. Test with a new alert.
    - Through Grafana: move the test address aside (step "one alert, seen arriving" of the move guide, or move `alert-sink/www/test-ok` away and back; the test address is watched only once the move-day list is in `prometheus.yml`).
