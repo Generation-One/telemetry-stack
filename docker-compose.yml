@@ -63,7 +63,7 @@ services:
         if [ -f "$$fleet" ] && [ -r "$$fleet" ]; then FLEET_PERSON_TO="$$(tr -d '[:space:]' < "$$fleet")"; fi
         if [ -z "$$FLEET_PERSON_CONTACTS" ]; then
           echo "fleet person: OFF, .env does not set FLEET_PERSON_CONTACTS; mail only"
-        elif [ -z "$$FLEET_PERSON_TO" ] || [ ! -s /etc/grafana/provisioning/secrets/duty-person-sender ]; then
+        elif [ -z "$$FLEET_PERSON_TO" ] || ! grep -qs '[^[:space:]]' /etc/grafana/provisioning/secrets/duty-person-sender; then
           echo "fleet person: NOT REACHED by phone, fleet-person-to or duty-person-sender is missing or blank; mail as before"
         else
           echo "fleet person: ON"
