@@ -99,7 +99,7 @@ def off_tenant_route(f):
         "          - ['team', '=', 'restaurant-orders']\n")
 def off_repeat(f):
     cut(f, LIVE, "group_by: ['alertname', 'cancelled_at']\n        group_wait: 30s\n        group_interval: 5m\n        repeat_interval: 4h",
-        "group_by: ['alertname', 'cancelled_at']\n        group_wait: 30s\n        group_interval: 5m\n        repeat_interval: 5m")
+        "group_by: ['alertname', 'cancelled_at']\n        group_wait: 30s\n        group_interval: 1m\n        repeat_interval: 2m")
 def off_resolve(f):
     cut(f, PUSH, '        disableResolveMessage: true\n', '        disableResolveMessage: false\n')
 def off_stand_in(f):

@@ -532,7 +532,7 @@ The move page is `arc/briefs/unaccepted-order-alert-move-1224.md` in the Local O
 
 ### Proof
 
-`python3 ops/unaccepted-order-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about 45 minutes, never timed): each variant gets its own throwaway Loki, Grafana 12.3.0, a stand-in for Pushover and one for our chat, on a network with no route out. It covers one order, two 2 minutes apart, three within a minute, **two in the same millisecond**, 30 quiet minutes, the lines that must stay quiet, a test box line, Loki lost, not set up, key missing, the way back, and 9 switch-offs that must each be red for their own case.
+`python3 ops/unaccepted-order-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about 45 minutes, never timed): each variant gets its own throwaway Loki, Grafana 12.3.0, a stand-in for Pushover and one for our chat, on a network with no route out. It covers one order, two 2 minutes apart, three within a minute, **two in the same millisecond**, 30 quiet minutes, the lines that must stay quiet, a test box line, Loki lost, not set up, key missing and the way back (11 green), and 10 switch-offs that must each be red for their own case.
 
 ## Watching the watcher
 
