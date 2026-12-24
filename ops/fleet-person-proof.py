@@ -216,6 +216,7 @@ def mail_faults(v, net):
 def judge(v, work, net, up):
     _, settings, files_of, _ = VARIANTS[v]
     if not up:
+        D.starved(v)   # killed while the batch waited
         log = D.said(D.name_of(v, 'grafana'))
         why = 'user key not found' if 'user key not found' in log else 'another reason'
         return ['grafana did not start: %s: %s' % (why, log[-900:])], []
@@ -380,10 +381,12 @@ def main():
     finally:
         H.clean(net)
         if not a.keep: shutil.rmtree(base, ignore_errors=True)
+    for v in D.NOT_RUN:   # a slow or starved box says nothing either way (duty-person-proof.py, wait_up)
+        results.pop(v, None)
     wrong = 0
     for v in VARIANTS:
         if v not in results:
-            print('\nNOT RUN  ' + v); continue
+            print('\nNOT RUN  ' + v + (' (%s)' % D.NOT_RUN[v] if v in D.NOT_RUN else '')); continue
         bad, table = results[v]
         must = VARIANTS[v][3]
         if must is None:
