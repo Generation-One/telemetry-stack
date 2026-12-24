@@ -310,7 +310,7 @@ def lost_key(batch, base, net, results):
         if not any(m.get('accepted') and LATER_IDS['first'] in m.get('message', '') for m in D.received(works[v], 'person')):
             bad[v].append('the first order never reached the phone, so nothing is proved')
         H.write(works[v] + '/out/refuse', 'the key stops working\n')
-    # Not sooner: Grafana re-sends a finished alert for 15 minutes, and a second order that lands on such a re-send waits for
+    # Not sooner: Grafana re-sends a finished alert for 15 minutes, and a second order that lands on such a re-send can wait for
     # the next step whatever the phone does. 1500 s is past that and well before the 10 minute step after it.
     print('batch', batch, ': the key stops working; waiting until 1500 s after the first order')
     time.sleep(max(0, start + 1500 - time.time()))

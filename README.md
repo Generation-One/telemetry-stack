@@ -408,6 +408,7 @@ The phone gets the orders' links (each ends in the order number) and, from Grafa
    The answer holds `"status":1`.
 
 - **Not set up:** as before. **A key missing:** as before for mail and chat; the log says `NOT REACHED`, and Pushover refuses each try (it still receives the links). **A wrong key:** as before for mail and chat; it shows only in Grafana's log (`ON` cannot tell). Nothing watches it: see one arrive again now and then.
+- **A missing or wrong key is tried again at every step** (every 5 minutes for the courier list). Pushover blocks for a while an address that keeps sending requests it refuses (pushover.net/api), and our own person's messages leave from the same server: fix the key, or take the line out of `.env`.
 - **After changing a key:** `sudo docker restart grafana`.
 - **Another way instead of Pushover:** edit `grafana/fleet-person/pushover.yaml` (or name another file in `.env`), keep names and uids, and **keep `disableResolveMessage: true`**: with it off, a way that fails at its "it is over" message holds the finished orders in the mail's group, and the next order's mail waits for the next step (an hour for held orders).
 - A long list is cut on the phone at 1,024 characters (about 10 links); the mail lists all.
