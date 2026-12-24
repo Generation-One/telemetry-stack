@@ -411,6 +411,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | Our Pushover application token | `duty-person-sender` | `duty-person-sender` |
 | The switch, last | `.env`: `DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml` | `sudo bash install.sh` again, with both files filled |
 
+- **After changing a value** on the alert server: `sudo docker restart grafana` (they are read at start). The watcher reads its two at every run.
 - **Without the `.env` line** the person's copy of each alert goes only to `alert-sink`, which logs one line and keeps none of the text. Grafana's log says `duty person: OFF`. With the line, Pushover is added beside that stand-in.
 - **The stand-in contact points are in `local-live-alerts.yaml`,** with the routes that name them, so copying that file alone cannot stop Grafana. `local-duty-person.yaml` only takes the person's entries out when they are not set up.
 - **With the line but a file missing or blank,** Grafana starts and our chat is told as before; the log says `duty person: NOT REACHED`, and Pushover refuses each try (it still receives the alert's title and text).
