@@ -1,28 +1,32 @@
 #!/usr/bin/env python3
-"""Proof of the person as second receiver (T-1224) without ringing or mailing anyone. Needs Docker with the compose plugin,
+"""Proof of WHEN THE DUTY PERSON IS RUNG (T-1224) without ringing or mailing anyone. Needs Docker with the compose plugin,
 openssl, this repo's git history, and for the watcher's tests bash, curl, jq and python3.
 
 For each variant it starts a THROWAWAY Grafana (image, environment, start command and mounts as docker-compose.yml gives
 them), a stand-in for Pushover AT ITS REAL NAME (api.pushover.net, with a certificate made here), a receiver in place of
-our alert chat and the stack's own alert-sink, next to a throwaway Prometheus (fed made-up probe results) and Loki (made-up
-log lines), on a Docker network with NO ROUTE OUT. The probe rules' "for" is set to 0s, so that nobody waits 15 minutes:
-how long a thing must be down is not what is proved here.
+our alert chat and the stack's own alert-sink, next to a throwaway Prometheus that scrapes a made-up prober (relabelled as
+the real one is) and a throwaway Loki with made-up log lines, on a Docker network with NO ROUTE OUT. Except in "timing",
+how long a probe must be down is set to 0s, so that nobody waits 15 minutes.
 
-  before         the files as they were before this change: what our chat got then
-  person-on      set up: who rings, who gets an ordinary message, who gets nothing; our chat gets what it got before;
-                 one address comes back and the person hears it without ringing
-  not-set-up     no line in .env: nothing for Pushover, alert-sink logs one line without the alert's text
-  files-missing  the line in .env but no files: Grafana starts, our chat is told, Pushover accepts nothing
-  old-container  the new alerting files in a container made from the old docker-compose.yml: Grafana starts
-  one-file       ONLY the new local-live-alerts.yaml over the earlier files, old container: Grafana starts
-  blind          Prometheus never readable: the person is rung, with no address
-  lost-probes    all healthy, then Prometheus stops: one ring for each server on the list and one quiet message
-  switch-on      on one database: not set up, then set up, then taken out again, as the README's roll-out does it
-  way-back       README "Way back": both contact points are gone
-  bad-name       a name in .env with no file behind it: compose refuses
-  watcher        watch-observability/test/test.sh
-  install        watch-observability/install.sh in a throwaway container: the person only when both files are filled
-  off-*          one protection removed; must be RED, and red for the stated reason
+  before          the files as they were before this change: what our chat got then
+  person-on       set up, hours not set: who is rung and for what; our chat gets everything as before
+  quiet           lines that must ring nobody: test server, demo fleet, payout, 4 Stripe failures, one record line,
+                  the text threshold, yesterday's cap
+  closed          hours set, Eat Me closed now: only a paid order and the test address ring; chat hears everything
+  opening         closed, then open: a fault still there rings at opening, not before
+  timing          the SHIPPED delays: nothing before 15 minutes, rung after
+  blind-lost      the prober stops answering: rung "cannot see", never "is down"
+  blind-gone      Prometheus itself unreachable: the same
+  not-set-up      no line in .env: nothing for Pushover, alert-sink logs one line without the alert's text
+  files-missing   the line in .env but no files: Grafana starts, chat as before, Pushover accepts nothing
+  old-container   the new alerting files in a container made from the old docker-compose.yml: Grafana starts
+  switch-on       on one database: not set up, set up, taken out again
+  way-back        README "Way back": the person's rules and contact points are gone
+  bad-name        a name in .env with no file behind it: compose refuses
+  watcher         watch-observability/test/test.sh
+  install         watch-observability/install.sh in a throwaway container
+  off-*           one protection removed; must be RED, and red for the stated reason
+The read-back script (ops/duty-person-readback.sh) is run against person-on (must fail: no hours) and closed (must pass).
 
 The watcher variants need no Docker. For the others, on a host whose Docker is rootless (build1), start the script inside
 Docker's network namespace: it reaches containers by their addresses.
@@ -30,7 +34,7 @@ Docker's network namespace: it reaches containers by their addresses.
 usage: duty-person-proof.py [--only v1,v2] [--batch N] [--keep]
 Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
 """
-import argparse, importlib.util, json, os, shutil, subprocess, sys, tempfile, time, urllib.parse
+import argparse, datetime, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time, zoneinfo
 
 spec = importlib.util.spec_from_file_location('held', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'held-order-email-proof.py'))
 H = importlib.util.module_from_spec(spec)
@@ -42,89 +46,113 @@ PY_IMAGE = os.environ.get('PY_IMAGE', 'python:3.12-slim')
 PROM_IMAGE = os.environ.get('HTTPD_IMAGE', 'prom/prometheus')
 ALERTING = 'grafana/provisioning/alerting/'
 LIVE = ALERTING + 'local-live-alerts.yaml'
+RULES = ALERTING + 'local-person-alerts.yaml'
 DUTY = ALERTING + 'local-duty-person.yaml'
 PUSHOVER = 'grafana/duty-person/pushover.yaml'
 WAYBACK = 'ops/duty-person-way-back.yaml'
 SINK = 'alert-sink/www/cgi-bin/duty-person'
 COMPOSE = 'docker-compose.yml'
+READBACK = 'ops/duty-person-readback.sh'
+WRITER = 'ops/write-opening-hours.py'
 WATCH = 'watch-observability/watch-observability.sh'
-PATCHED = (LIVE, DUTY, PUSHOVER, WAYBACK, SINK, COMPOSE)
+PATCHED = (RULES, DUTY, PUSHOVER, WAYBACK, SINK, COMPOSE, READBACK)
 CONTACTS_LINE = 'DUTY_PERSON_CONTACTS=./grafana/duty-person/pushover.yaml\n'
+HOURS_LINE = 'DUTY_PERSON_HOURS=./grafana/duty-person/opening-hours.server.yaml\n'
 # Plainly fake values.
-USER_VALUE, SENDER_VALUE = 'FAKE-USER-VALUE', 'FAKE-SENDER-VALUE'
+USER_VALUE, SENDER_VALUE, NEXT_VALUE = 'FAKE-USER-VALUE', 'FAKE-SENDER-VALUE', 'FAKE-NEXT phone Anna'
+NOT_RUN = {}   # variant -> why its result says nothing either way: a slow or starved box is never red
 
-RING, QUIET = 2, 0
 NA, UN = 'Local service not answering', 'Local service reports Unhealthy'
 TNA, TUN = 'Local test box (dev1) service not answering', 'Local test box (dev1) service reports Unhealthy'
-HAND = 'Proof hand rule'
+CHAT_STRIPE, CHAT_RECORD = 'Stripe catch-up is failing (NOC cannot ask Stripe)', 'The co-op signed record is being left out'
 TEST_ADDRESS = 'http://alert-sink:8080/test-ok'
 EAT = 'https://local.eatmeimfamous.com/merchant/api/health/status'
+FLEET = 'https://fleet.the-local.one/api/health/status'
 
-# name: (job, address, alert name, what the person gets: RING, QUIET or None)
+# name: (job, address, box, kind, the chat's alert name or None, which ring it belongs to or None)
 PROBES = {
-    'eat-me':             ('local-probes', EAT, NA, RING),
-    'eat-me-kitchen':     ('local-probes', 'https://local.eatmeimfamous.com/merchant/kitchen/', NA, RING),
-    'delivery-company':   ('local-probes', 'https://fleet.the-local.one/api/health/status', NA, RING),
-    'restaurant-coop':    ('local-probes', 'https://merchant-mt.generation.one/api/discovery/staleness', NA, RING),
-    'network-centre':     ('local-probes', 'https://noc.generation.one/health/ready', NA, RING),
-    'route-server':       ('local-probes', 'https://osrm.mt.generation.one/route/v1/driving/14.5146,35.8989;14.5016,35.9122?overview=false', NA, RING),
-    'sign-in-kitchen':    ('local-probes', 'https://apt2.the-local.one/debug/ready', NA, RING),
-    'sign-in-fleet':      ('local-probes', 'https://fogbox-cmt.generation.one/debug/healthz', NA, RING),
-    'test-address':       ('local-probes', TEST_ADDRESS, NA, RING),
-    'delivery-coop':      ('local-probes', 'https://dsp-mt.generation.one/api/discovery/staleness', NA, QUIET),
-    'search':             ('local-probes', 'https://search.the-local.one/health/ready', NA, QUIET),
-    'link-server':        ('local-probes', 'https://r-api.the-local.one/.well-known/apple-app-site-association', NA, QUIET),
-    'sign-in-coop':       ('local-probes', 'https://srv2.generation.one/debug/ready', NA, QUIET),
-    'other-restaurant':   ('local-probes', 'https://rjb.apt4.the-local.one/merchant/api/health/status', NA, QUIET),
-    'eat-me-unhealthy':   ('local-health', EAT, UN, QUIET),
-    'test-box-down':      ('dev1-probes', 'https://red-fleet.the-local.one/api/health/status', TNA, None),
-    'test-box-unhealthy': ('dev1-health', 'https://dev1a.generation.one/merchant/api/health/status', TUN, None),
+    'eat-me':           ('local-probes', EAT, 'apt2', 'merchant-hub', NA, 'down'),
+    'eat-me-kitchen':   ('local-probes', 'https://local.eatmeimfamous.com/merchant/kitchen/', 'apt2', 'kitchen-screen', NA, 'down'),
+    'delivery-company': ('local-probes', FLEET, 'cmt', 'dsp', NA, 'down'),
+    'restaurant-coop':  ('local-probes', 'https://merchant-mt.generation.one/api/discovery/staleness', 'srv2', 'merchant-coop', NA, 'down'),
+    'network-centre':   ('local-probes', 'https://noc.generation.one/health/ready', 'srv2', 'noc', NA, 'down'),
+    'route-server':     ('local-probes', 'https://osrm.mt.generation.one/route/v1/driving/14.5146,35.8989;14.5016,35.9122?overview=false',
+                         'osrm-mt-1', 'route-server', NA, 'down'),
+    'sign-in-kitchen':  ('local-probes', 'https://apt2.the-local.one/debug/ready', 'apt2', 'front-door', NA, 'down'),
+    'sign-in-fleet':    ('local-probes', 'https://fogbox-cmt.generation.one/debug/healthz', 'cmt', 'front-door', NA, 'down'),
+    'test-address':     ('local-probes', TEST_ADDRESS, 'observability', 'TEST', NA, 'test'),
+    'delivery-coop':    ('local-probes', 'https://dsp-mt.generation.one/api/discovery/staleness', 'srv2', 'dsp-coop', NA, None),
+    'search':           ('local-probes', 'https://search.the-local.one/health/ready', 'srv2', 'search', NA, None),
+    'link-server':      ('local-probes', 'https://r-api.the-local.one/.well-known/apple-app-site-association', 'srv2', 'link-server', NA, None),
+    'sign-in-coop':     ('local-probes', 'https://srv2.generation.one/debug/ready', 'srv2', 'front-door', NA, None),
+    'other-restaurant': ('local-probes', 'https://rjb.apt4.the-local.one/merchant/api/health/status', 'apt4', 'merchant-hub', NA, None),
+    'eat-me-says':      ('local-person-health', EAT, 'apt2', 'merchant-hub', None, 'unhealthy'),
+    'fleet-says':       ('local-person-health', FLEET, 'cmt', 'dsp', None, 'unhealthy'),
+    'eat-me-health':    ('local-health', EAT, 'apt2', 'merchant-hub', UN, None),
+    'test-box':         ('dev1-probes', 'https://red-fleet.the-local.one/api/health/status', 'dev1', 'dsp', TNA, None),
+    'test-box-says':    ('dev1-health', 'https://dev1a.generation.one/merchant/api/health/status', 'dev1', 'merchant-hub', TUN, None),
 }
 
-def t7306(i): return H.T7306.format(id=i)
-def t7708(i): return H.T7708.format(id=i)
+# which ring: words in the message's title
+TITLES = {'down': 'ordering or delivery is down', 'unhealthy': 'orders cannot be taken or delivered', 'blind': 'cannot see whether ordering works',
+          'paid': 'a paid order is not getting through', 'stripe': 'Stripe is not answering us', 'record': 'the app is refusing every card',
+          'prices': 'delivery orders have stopped', 'signup': 'cannot sign up today', 'test': 'TEST: nothing is wrong'}
 
-# The "box" label of each made-up probe, as prometheus.yml gives it.
-BOX = {'eat-me': 'apt2', 'eat-me-kitchen': 'apt2', 'delivery-company': 'cmt', 'restaurant-coop': 'srv2', 'network-centre': 'srv2',
-       'route-server': 'osrm-mt-1', 'sign-in-kitchen': 'apt2', 'sign-in-fleet': 'cmt', 'test-address': 'observability',
-       'delivery-coop': 'srv2', 'search': 'srv2', 'link-server': 'srv2', 'sign-in-coop': 'srv2', 'other-restaurant': 'apt4',
-       'eat-me-unhealthy': 'apt2', 'test-box-down': 'dev1', 'test-box-unhealthy': 'dev1'}
+def order(n): return '00000000-0000-4000-8000-%012d' % (122900 + n)
+def day(back=0): return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=back)).strftime('%Y-%m-%d')
 
-# name: (env, tenant, age, (code, text), what the person gets, how the person's message prints it)
-LOGS = {
-    'critical-coop':  ('prod', None,        0, ('7306', t7306), QUIET, 'merchant-coop  7306'),
-    'critical-fleet': ('prod', 'localcoop', 0, ('7708', t7708), QUIET, 'dsp localcoop 7708'),
-    'critical-demo':  ('prod', 'demo',      0, ('7708', t7708), None,  'dsp demo 7708'),
-    'critical-test':  ('dev',  'dev1a',     0, ('7708', t7708), None,  'dsp dev1a 7708'),
+PAID_NOC = ("Order %s of agent FAKEAGENT was paid (12.50 EUR, payment p1, intent pi_1) but its result hasn't reached the co-op after 0:03:00: "
+            "the co-op did not answer (timeout). The NOC keeps trying (giving up at 24 hours).")
+PAID_PENDING = ("Order %s: payment status for intent pi_2 still unknown 31 minutes after it reached PendingPayment (403). The order is neither "
+                "placed nor cancelled; money may have been taken. A person must look.")
+PAID_UNVERIFIED = ("Order %s: payment record for intent pi_3 could not be verified on resync (bad-signature). The order is held (neither placed "
+                   "nor cancelled). A person must look.")
+STRIPE = 'Stripe event catch-up failed listing events after evt_%d; the cursor stays there'
+RECORD = 'Refusing to serve stored signedRecord (EXPIRED: past its date); omitting signedRecord from GET /api/discovery.'
+PRICES = ('DSP_PLATFORM_FIXED_FEE_INVALID (7701): DSP pricing and ordering stopped because the stored platformPricing fixedFee setting is '
+          'invalid or unreadable; fix the platformPricing setting to resume.')
+CAP = 'COOP_SMS_DAILY_ALERT (7532): %s coop=FAKEKEY daily hard cap reached; sends are refused (count=100, hardCap=100).'
+THRESHOLD = 'COOP_SMS_DAILY_ALERT (7532): %s coop=FAKEKEY daily threshold reached (count=50, threshold=50, hardCap=100).'
+PAYOUT = 'PAYOUT_HELD (7306): Payout %s was held after a final gateway refusal (SYNTHETIC).'
+
+def lines(which):
+    """[(service, env, tenant, severity, age in seconds, text)]"""
+    if which == 'all':
+        return ([('global-noc', 'prod', None, 'Fatal', 0, PAID_NOC % order(1)),
+                 ('merchant', 'prod', 'eatmeimfamous', 'Fatal', 0, PAID_PENDING % order(2)),
+                 ('merchant', 'prod', 'eatmeimfamous', 'Fatal', 0, PAID_UNVERIFIED % order(3))]
+                + [('global-noc', 'prod', None, 'Warning', 60 * k, STRIPE % k) for k in range(1, 6)]
+                + [('merchant-coop', 'prod', None, 'Warning', 10, RECORD), ('merchant-coop', 'prod', None, 'Warning', 660, RECORD),
+                   ('dsp', 'prod', 'localcoop', 'Fatal', 0, PRICES),
+                   ('merchant-coop', 'prod', None, 'Fatal', 0, CAP % day())])
+    if which == 'quiet':
+        return ([('merchant', 'dev', 'dev1a', 'Fatal', 0, PAID_PENDING % order(4)),
+                 ('merchant', 'prod', 'demo', 'Fatal', 0, PAID_UNVERIFIED % order(5)),
+                 ('merchant-coop', 'prod', None, 'Fatal', 0, PAYOUT % order(6))]
+                + [('global-noc', 'prod', None, 'Warning', 60 * k, STRIPE % k) for k in range(1, 5)]
+                + [('merchant-coop', 'prod', None, 'Warning', 10, RECORD),
+                   ('merchant-coop', 'prod', None, 'Fatal', 0, THRESHOLD % day()),
+                   ('merchant-coop', 'prod', None, 'Fatal', 0, CAP % day(1)),
+                   ('dsp', 'dev', 'dev1a', 'Fatal', 0, PRICES)])
+    if which == 'timing':
+        return [('dsp', 'prod', 'localcoop', 'Fatal', 0, PRICES)]
+    return []
+
+ALL_DOWN = set(PROBES)
+# scenario -> (which probes are down, which lines, which rings are wanted)
+SCENARIOS = {
+    'all':        (ALL_DOWN, 'all', {'down', 'unhealthy', 'test', 'paid', 'stripe', 'record', 'prices', 'signup'}),
+    'quiet':      (set(), 'quiet', set()),
+    'closed':     (ALL_DOWN, 'all', {'paid', 'test'}),
+    'opening':    ({'eat-me'}, 'none', {'down'}),
+    'timing':     ({'eat-me', 'eat-me-says'}, 'timing', {'down', 'unhealthy', 'prices'}),
+    'blind-lost': (set(), 'none', {'blind'}),
+    'blind-gone': (set(), 'none', {'blind'}),
 }
-IDS = {name: '00000000-0000-4000-8000-%012d' % (122700 + n) for n, name in enumerate(LOGS)}
 
-HAND_RULE = """apiVersion: 1
-groups:
-  - orgId: 1
-    name: proof-hand
-    folder: Local live alerts
-    interval: 1m
-    rules:
-      - uid: proof-hand-rule
-        title: Proof hand rule
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange: { from: 300, to: 0 }
-            datasourceUid: prometheus
-            model: { refId: A, instant: true, expr: 'vector(1)' }
-          - refId: C
-            datasourceUid: __expr__
-            model: { refId: C, type: threshold, expression: A, conditions: [ { evaluator: { type: gt, params: [0] } } ] }
-        for: 0s
-        noDataState: OK
-        execErrState: OK
-"""
-
-# The stand-in: our chat on 8080, Pushover on 443 (TLS), made-up probe results on 9100.
+# The stand-in: our chat on 8080, Pushover on 443 (TLS), a made-up prober on 9100.
 FAKE = r'''
-import email.parser, email.policy, http.server, json, os, ssl, threading, time
+import email.parser, email.policy, http.server, json, os, ssl, threading, time, urllib.parse
 
 def stamp():
     return '%.6f' % time.time()
@@ -157,13 +185,19 @@ class Pushover(Base):
         open('/out/person/' + stamp(), 'w').write(json.dumps(fields))
         self.answer(200 if ok else 400, b'{"status":1}' if ok else b'{"status":0}')
 
-class Metrics(Base):
+class Prober(Base):
     def do_GET(self):
-        try:
-            data = open('/out/metrics', 'rb').read()
-        except OSError:
-            data = b''
-        self.answer(200, data, 'text/plain; version=0.0.4; charset=utf-8')
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        job, target = query.get('j', [''])[0], query.get('target', [''])[0]
+        state = json.load(open('/out/state.json'))
+        if state['lost']:
+            return self.answer(500, b'prober gone\n', 'text/plain')
+        bad = job + '|' + target in state['down']
+        if job.endswith('health'):
+            text = 'probe_success 1\nprobe_failed_due_to_cel %d\n' % bad
+        else:
+            text = 'probe_success %d\n' % (not bad)
+        self.answer(200, text.encode(), 'text/plain; version=0.0.4; charset=utf-8')
 
 def serve(port, handler, tls=False):
     server = http.server.ThreadingHTTPServer(('0.0.0.0', port), handler)
@@ -176,7 +210,7 @@ def serve(port, handler, tls=False):
 os.makedirs('/out/chat', exist_ok=True)
 os.makedirs('/out/person', exist_ok=True)
 serve(8080, Chat)
-serve(9100, Metrics)
+serve(9100, Prober)
 if os.path.exists('/certs/cert.pem'):
     serve(443, Pushover, tls=True)
 while True:
@@ -186,59 +220,84 @@ while True:
 # ---------------------------------------------------------------- the switch-offs
 def cut(f, path, old, new=''): f[path] = H.cut(f[path], old, new)
 
-def off_continue(f): cut(f, LIVE, "        continue: true\n")
-def off_test(f): cut(f, LIVE, "          - ['env', '!=', 'test']\n")
-def off_demo(f): cut(f, LIVE, "          - ['service_tenant_name', '!=', 'demo']\n")
-def off_wake(f): f[LIVE] = H.cut_block(f[LIVE], '        routes:\n          # 1. ', '      # Orders with no courier')
-def off_grouping(f): cut(f, LIVE, "group_by: ['alertname', 'box']", "group_by: ['alertname', 'instance']")
-def off_blind(f): f[LIVE] = H.cut_block(f[LIVE], '          # 2. The watching itself is blind', '      # Orders with no courier')
-def off_team(f):
-    cut(f, LIVE, "          - ['team', '=', 'local-platform']\n          - ['env', '!=', 'test']\n", "          - ['env', '!=', 'test']\n")
-def off_mount(f): f[COMPOSE] = H.cut_block(f[COMPOSE], '      - type: bind\n        source: ${DUTY_PERSON_CONTACTS', '    environment:\n      - GF_SERVER_ROOT_URL')
+def in_rule(f, uid, old, new=''):
+    """Edit one rule's block of the person rules only."""
+    text = f[RULES]
+    at = text.index('      - uid: %s\n' % uid)
+    end = min(x for x in (text.find('      - uid: ', at + 10), text.find('\ncontactPoints:', at)) if x > 0)
+    f[RULES] = text[:at] + H.cut(text[at:end], old, new) + text[end:]
+
+def off_for_down(f): in_rule(f, 'local-person-ordering-down', 'for: 15m', 'for: 3m')
+def off_for_unhealthy(f): in_rule(f, 'local-person-unhealthy', 'for: 15m', 'for: 3m')
+def off_for_prices(f): in_rule(f, 'local-person-prices-stopped', 'for: 15m', 'for: 3m')
+def off_muted(f): in_rule(f, 'local-person-ordering-down', '          mute_time_intervals: [eat-me-closed]\n')
+def off_money_env(f): in_rule(f, 'local-person-money-order', 'deployment_environment_name!="dev" | ')
+def off_money_demo(f): in_rule(f, 'local-person-money-order', ' | service_tenant_name!="demo"')
+def off_stripe_count(f): in_rule(f, 'local-person-money-stripe', 'params: [4]', 'params: [0]')
+def off_record_window(f):
+    in_rule(f, 'local-person-money-coop-record', '\n                and sum(count_over_time({service_name=~".+", service_name!="dsp-coop"} |= `omitting signedRecord from GET /api/discovery` | deployment_environment_name!="dev" [5m] offset 10m))')
+def off_cap_day(f): in_rule(f, 'local-person-sms-cap', ' | cap_today="yes"')
+def off_cap_text(f): in_rule(f, 'local-person-sms-cap', '|= `daily hard cap reached; sends are refused`', '|= `(7532)`')
+def off_blind(f): in_rule(f, 'local-person-blind', 'execErrState: Alerting', 'execErrState: KeepLast')
+def off_mount(f): f[COMPOSE] = H.cut_block(f[COMPOSE], '      - type: bind\n        source: ${DUTY_PERSON_CONTACTS', '      # Eat Me\'s opening hours')
 def off_not_set(f):
     cut(f, COMPOSE, 'export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"',
         'export DUTY_PERSON_TO DUTY_PERSON_SENDER')
 def off_sink(f): cut(f, SINK, 'head -c "${CONTENT_LENGTH:-0}" >/dev/null', 'head -c "${CONTENT_LENGTH:-0}" >&2')
-def off_stand_in(f):
-    f[LIVE] = H.cut_block(f[LIVE], '  - orgId: 1\n    name: local-duty-person-wake\n', 'policies:\n')
-def off_way_back(f): f[WAYBACK] = f[WAYBACK].split('deleteContactPoints:')[0] if 'deleteContactPoints:' in f[WAYBACK] else H.cut(f[WAYBACK], 'deleteContactPoints:')
+def off_readback(f): cut(f, READBACK, 'no "the opening hours', 'echo "the opening hours')
+def off_way_back(f): f[WAYBACK] = f[WAYBACK].split('deleteRules:')[0] if 'deleteRules:' in f[WAYBACK] else H.cut(f[WAYBACK], 'deleteRules:')
 
-# name: (change, settings, files, mode, words a switch-off must be red with)
+# name: (change, settings, files, scenario or mode, words a switch-off must be red with)
 VARIANTS = {
-    'before':             (None,         'off',     'before', 'normal', None),
-    'person-on':          (None,         'on',      'new',    'normal', None),
-    'not-set-up':         (None,         'off',     'new',    'normal', None),
-    'files-missing':      (None,         'nofiles', 'new',    'normal', None),
-    'old-container':      (None,         'off',     'old',    'normal', None),
-    'one-file':           (None,         'off',     'one',    'normal', None),
-    'off-one-file':       (off_stand_in, 'off',     'one',    'normal', 'did not start: the routes are refused'),
-    'blind':              (None,         'on',      'new',    'blind',  None),
-    'off-continue':       (off_continue, 'on',      'new',    'normal', 'eat-me: rang the person, but our chat did not hear'),
-    'off-test':           (off_test,     'on',      'new',    'normal', 'test-box-down: the person got priority [0], wanted nothing'),
-    'off-demo':           (off_demo,     'on',      'new',    'normal', 'critical-demo: the person got priority [0], wanted nothing'),
-    'off-wake':           (off_wake,     'on',      'new',    'normal', 'eat-me: the person got priority [0], wanted 2'),
-    'off-team':           (off_team,     'on',      'new',    'normal', 'hand rule: went to the person and not to our chat'),
-    'off-mount':          (off_mount,    'on',      'new',    'normal', 'set up, but the contact points are'),
-    'off-not-set':        (off_not_set,  'nofiles', 'new',    'normal', 'did not start: user key not found'),
-    'off-sink':           (off_sink,     'off',     'new',    'normal', "alert text in alert-sink's log"),
-    'off-blind':          (off_blind,    'on',      'new',    'blind',  'blind: the person got a quiet message, not a ring'),
-    'lost-probes':        (None,         'on',      'new',    'lost',   None),
-    'off-grouping':       (off_grouping, 'on',      'new',    'lost',   '9 rings for 5 servers'),
-    'switch-on':          (None,         None,      'new',    'switch', None),
-    'way-back':           (None,         None,      'new',    'back',   None),
-    'off-way-back-file':  (off_way_back, None,      'new',    'back',   'still there'),
-    'bad-name':           (None,         None,      'new',    'badname', None),
-    'watcher':            (None,         None,      'new',    'watcher', None),
-    'off-watcher-empty':  (('    [ -s "$TMP/$f" ] || return 1\n', ''), None, 'new', 'watcher', 'FAIL empty files: still nobody told'),
-    'off-watcher-again':  ((' || [ $(((fails - NEED) % AGAIN)) = 0 ]; }', '; }'), None, 'new', 'watcher',
-                           'FAIL   but again two runs later'),
-    'off-watcher-alone':  (('if [ "$fails" -ge "$NEED" ] && { [ "$told" = 0 ]', 'if [ "$alerted" = 1 ] && [ "$fails" -ge "$NEED" ] && { [ "$told" = 0 ]'),
-                           None, 'new', 'watcher', 'FAIL webhook down (the Arc host is down)'),
-    'off-watcher-forget': (('printf \'%s\\n\' "$told" > "$STATE/person"\n', ''), None, 'new', 'watcher', 'FAIL   and the person is not told twice'),
-    'install':            (None,         None,      'new',    'install', None),
-    'off-install-remove': (('  rm -f "$dropin/duty-person.conf"\n', ''), None, 'new', 'install', 'emptied: the unit still asks'),
-    'off-install-both':   (('duty-person-to ] && [ -s', 'duty-person-to ] || [ -s'), None, 'new', 'install', 'one file: the unit already asks'),
+    'before':              (None,              'off',     'before', 'all',        None),
+    'person-on':           (None,              'on',      'new',    'all',        None),
+    'not-set-up':          (None,              'off',     'new',    'all',        None),
+    'files-missing':       (None,              'nofiles', 'new',    'all',        None),
+    'old-container':       (None,              'off',     'old',    'all',        None),
+    'off-mount':           (off_mount,         'on',      'new',    'all',        'set up, but the phone entry is not there'),
+    'off-not-set':         (off_not_set,       'nofiles', 'new',    'all',        'did not start: user key not found'),
+    'off-sink':            (off_sink,          'off',     'new',    'all',        "alert text in alert-sink's log"),
+    'off-readback':        (off_readback,      'on',      'new',    'all',        'the read-back passed without opening hours'),
+    'quiet':               (None,              'on',      'new',    'quiet',      None),
+    'off-money-env':       (off_money_env,     'on',      'new',    'quiet',      "rung for ['paid']"),
+    'off-money-demo':      (off_money_demo,    'on',      'new',    'quiet',      "rung for ['paid']"),
+    'off-stripe-count':    (off_stripe_count,  'on',      'new',    'quiet',      "rung for ['stripe']"),
+    'off-record-window':   (off_record_window, 'on',      'new',    'quiet',      "rung for ['record']"),
+    'off-cap-day':         (off_cap_day,       'on',      'new',    'quiet',      "rung for ['signup']"),
+    'off-cap-text':        (off_cap_text,      'on',      'new',    'quiet',      "rung for ['signup']"),
+    'closed':              (None,              'on',      'new',    'closed',     None),
+    'off-muted':           (off_muted,         'on',      'new',    'closed',     "rung for ['down']"),
+    'blind-lost':          (None,              'on',      'new',    'blind-lost', None),
+    'blind-gone':          (None,              'on',      'new',    'blind-gone', None),
+    'off-blind':           (off_blind,         'on',      'new',    'blind-gone', "not rung for ['blind']"),
+    'opening':             (None,              'on',      'new',    'opening',    None),
+    'timing':              (None,              'on',      'new',    'timing',     None),
+    'off-for-down':        (off_for_down,      'on',      'new',    'timing',     "rung before 15 minutes for ['down']"),
+    'off-for-unhealthy':   (off_for_unhealthy, 'on',      'new',    'timing',     "rung before 15 minutes for ['unhealthy']"),
+    'off-for-prices':      (off_for_prices,    'on',      'new',    'timing',     "rung before 15 minutes for ['prices']"),
+    'switch-on':           (None,              None,      'new',    'switch',     None),
+    'way-back':            (None,              None,      'new',    'back',       None),
+    'off-way-back-file':   (off_way_back,      None,      'new',    'back',       'still there'),
+    'bad-name':            (None,              None,      'new',    'badname',    None),
+    'watcher':             (None, None, 'new', 'watcher', None),
+    'off-watcher-empty':   (('    [ -s "$TMP/$f" ] || return 1\n', ''), None, 'new', 'watcher', 'FAIL empty files, 4 failures'),
+    'off-watcher-early':   (('if [ "$fails" -ge "$PNEED" ] && person_set; then', 'if [ "$fails" -ge "$NEED" ] && person_set; then'),
+                            None, 'new', 'watcher', 'FAIL 3 failures (10 minutes)'),
+    'off-watcher-closed':  (('  return 1\n}\n\n# next_line', '  return 0\n}\n\n# next_line'), None, 'new', 'watcher', 'FAIL closed:'),
+    'off-watcher-nohours': (('log "opening hours NOT SET: rung at any hour"; return 0;', 'return 1;'), None, 'new', 'watcher', 'FAIL 4th failure'),
+    'off-watcher-reopen':  (('    if ! open_now; then\n      rung=0\n', '    if ! open_now; then\n      :\n'), None, 'new', 'watcher',
+                            'FAIL still down when it next opens'),
+    'off-watcher-again':   ((' || [ $((fails - rung)) -ge "$AGAIN" ]', ''), None, 'new', 'watcher', 'FAIL   but again two runs later'),
+    'off-watcher-alone':   (('if [ "$fails" -ge "$PNEED" ] && person_set; then',
+                             'if [ "$alerted" = 1 ] && [ "$fails" -ge "$PNEED" ] && person_set; then'), None, 'new', 'watcher',
+                            'FAIL webhook down (the Arc host is down)'),
+    'off-watcher-forget':  (('printf \'%s\\n\' "$rung" > "$STATE/person"\n', ''), None, 'new', 'watcher', 'FAIL   not twice'),
+    'install':             (None, None, 'new', 'install', None),
+    'off-install-remove':  (('  rm -f "$dropin/duty-person.conf"\n', ''), None, 'new', 'install', 'emptied: the unit still asks'),
+    'off-install-both':    (('duty-person-to ] && [ -s', 'duty-person-to ] || [ -s'), None, 'new', 'install', 'one file: the unit already asks'),
 }
+# run one at a time, or with their own waits
+NORMAL = ('all', 'quiet', 'closed', 'blind-lost', 'blind-gone')
 
 # ---------------------------------------------------------------- files
 def read(path):
@@ -257,52 +316,63 @@ def readable(top):
             p = os.path.join(root, n)
             os.chmod(p, 0o755 if '/cgi-bin/' in p else 0o644)
 
-def prepare(v, work, settings, files_of):
+def write_hours(work, start_in, end_in):
+    """The shipped writer, for a window that opens `start_in` minutes from now (Malta) and closes `end_in` from now."""
+    now = datetime.datetime.now(zoneinfo.ZoneInfo('Europe/Malta'))
+    a, b = (now + datetime.timedelta(minutes=m) for m in (start_in, end_in))
+    H.run([sys.executable, os.path.join(REPO, WRITER), '--open', 'mon-sun %s-%s' % (a.strftime('%H:%M'), b.strftime('%H:%M')),
+           '--out', work + '/grafana/duty-person/opening-hours.server.yaml', '--watcher-out', work + '/watcher-hours'])
+
+def prepare(v, work, settings, files_of, shortened=True, hours=None):
     """Writes a copy of the stack's files for one variant; returns the compose text to use."""
     change, _, _, mode, _ = VARIANTS[v]
     files = {p: read(p) for p in PATCHED}
-    if change: change(files)
+    if change and mode not in ('watcher', 'install'): change(files)
     shutil.rmtree(work + '/grafana', ignore_errors=True)
-    shutil.copytree(os.path.join(REPO, 'grafana'), work + '/grafana', ignore=shutil.ignore_patterns('secrets'))
-    for p in (LIVE, DUTY, PUSHOVER):
-        H.write(os.path.join(work, p), files[p])
-    live = files[LIVE]
-    for old in ('for: 3m', 'for: 5m', 'for: 15m'):
-        live = live.replace(old, 'for: 0s')
+    shutil.copytree(os.path.join(REPO, 'grafana'), work + '/grafana', ignore=shutil.ignore_patterns('secrets', '*.server.yaml'))
     alerting = work + '/' + ALERTING
-    if files_of in ('before', 'one'):
+    for p in (RULES, DUTY, PUSHOVER):
+        H.write(os.path.join(work, p), files[p])
+    live = read(LIVE)
+    if files_of == 'before':
         rev = before_rev()
         shutil.rmtree(alerting)
         os.makedirs(alerting)
         for path in H.run(['git', '-C', REPO, 'ls-tree', '--name-only', rev, ALERTING]).split():
-            text = git_show(rev, path)
-            if path == LIVE:
-                for old in ('for: 3m', 'for: 5m', 'for: 15m'):
-                    text = text.replace(old, 'for: 0s')
-            H.write(os.path.join(work, path), text)
-        if files_of == 'one':
-            H.write(os.path.join(work, LIVE), live)
-    else:
-        H.write(os.path.join(work, LIVE), live)
-    H.write(alerting + 'zz-proof-hand-rule.yaml', HAND_RULE)
-    if mode == 'blind':
+            H.write(os.path.join(work, path), git_show(rev, path))
+        live = git_show(rev, LIVE)
+    shorten = [LIVE] + ([] if files_of == 'before' else [RULES])
+    H.write(os.path.join(work, LIVE), live)
+    if shortened:
+        for p in shorten:
+            with open(os.path.join(work, p)) as f:
+                text = f.read()
+            for old in ('for: 3m', 'for: 5m', 'for: 15m'):
+                text = text.replace(old, 'for: 0s')
+            H.write(os.path.join(work, p), text)
+    if mode == 'blind-gone':
         source = work + '/grafana/provisioning/datasources/all.yaml'
         with open(source) as f:
             text = f.read()
         H.write(source, H.cut(text, 'http://prometheus:9090', 'http://prometheus-gone:9090'))
     secrets = work + '/grafana/provisioning/secrets'
     H.write(secrets + '/local-live-alerts-webhook-url', 'http://chat:8080/cgi-bin/alert')
-    for name, value in (('duty-person-to', USER_VALUE), ('duty-person-sender', SENDER_VALUE)):
+    for name, value in (('duty-person-to', USER_VALUE), ('duty-person-sender', SENDER_VALUE), ('duty-person-next', NEXT_VALUE)):
         if settings == 'on':
             H.write(secrets + '/' + name, value + '\n')
         elif os.path.exists(secrets + '/' + name):
             os.remove(secrets + '/' + name)
-    H.write(work + '/proof.env', CONTACTS_LINE if settings in ('on', 'nofiles') else '')
+    env = CONTACTS_LINE if settings in ('on', 'nofiles') else ''
+    if hours:
+        write_hours(work, *hours)
+        env += HOURS_LINE
+    H.write(work + '/proof.env', env)
     H.write(work + '/alert-sink/cgi-bin/duty-person', files[SINK])
     H.write(work + '/alert-sink/cgi-bin/alert', read('alert-sink/www/cgi-bin/alert'))
+    H.write(work + '/' + READBACK, files[READBACK])
     readable(work + '/grafana')
     readable(work + '/alert-sink')
-    return git_show(before_rev(), COMPOSE) if files_of in ('before', 'old', 'one') else files[COMPOSE]
+    return git_show(before_rev(), COMPOSE) if files_of in ('before', 'old') else files[COMPOSE]
 
 def clean_env(): return {k: os.environ[k] for k in ('PATH', 'HOME', 'DOCKER_HOST') if k in os.environ}
 
@@ -353,38 +423,61 @@ def start_grafana(v, work, net, text, hosts, volume=None):
     args += ['--entrypoint', entry[0], service['image']] + entry[1:] if entry else [service['image']]
     H.d(*args)
 
-def start_shared(base, net, down):
-    """Loki, and Prometheus fed by one stand-in whose made-up probe results are a file."""
+def set_probes(base, down, lost=False):
+    keys = sorted(PROBES[c][0] + '|' + PROBES[c][1] for c in down)
+    H.write(base + '/metrics/state.json', json.dumps({'down': keys, 'lost': lost}))
+
+def prometheus_config():
+    out = ['global:', '  scrape_interval: 5s', '  scrape_timeout: 4s', 'scrape_configs:']
+    for job in sorted({p[0] for p in PROBES.values()}):
+        out += ['  - job_name: %s' % job, '    metrics_path: /probe', '    params: { j: [%s] }' % job, '    static_configs:']
+        for _name, (j, address, box, kind, _chat, _ring) in PROBES.items():
+            if j != job:
+                continue
+            env = ', env: test' if job.startswith('dev1') else ''
+            out += ['      - labels: { box: %s, kind: %s%s }' % (box, kind, env), "        targets: ['%s']" % address]
+        out += ['    relabel_configs:', '      - source_labels: [__address__]', '        target_label: __param_target',
+                '      - source_labels: [__param_target]', '        target_label: instance',
+                '      - target_label: __address__', '        replacement: metrics-fake:9100']
+    return '\n'.join(out) + '\n'
+
+def start_shared(base, net, down, lost=False):
+    """Loki, the made-up prober and Prometheus. Returns Loki's address."""
     loki = H.start_loki(base, net)
-    H.write(base + '/metrics/metrics', metrics(down))
-    H.write(base + '/metrics/fake.py', FAKE)
+    os.makedirs(base + '/metrics', exist_ok=True)
     os.chmod(base + '/metrics', 0o777)
-    H.write(base + '/prometheus.yml', "global:\n  scrape_interval: 5s\nscrape_configs:\n  - job_name: proof\n    honor_labels: true\n"
-                                      "    static_configs:\n      - targets: ['metrics-fake:9100']\n")
+    set_probes(base, down, lost)
+    H.write(base + '/metrics/fake.py', FAKE)
+    H.write(base + '/prometheus.yml', prometheus_config())
     H.d('run', '-d', '--name', TAG + '-metrics', '--network', net, '--network-alias', 'metrics-fake', '--label', TAG, '--memory', '64m',
         '-v', base + '/metrics:/out', '-v', base + '/metrics/fake.py:/srv/fake.py:ro', PY_IMAGE, 'python', '-u', '/srv/fake.py')
     H.d('run', '-d', '--name', TAG + '-prometheus', '--network', net, '--network-alias', 'prometheus', '--label', TAG, '--memory', '256m',
         '-v', base + '/prometheus.yml:/etc/prometheus/prometheus.yml:ro', PROM_IMAGE, '--config.file=/etc/prometheus/prometheus.yml')
     address = H.ip(TAG + '-prometheus', net)
-    query = urllib.parse.quote('count(probe_success) + count(probe_failed_due_to_cel)')
     for _ in range(60):
         try:
-            got = json.loads(H.http('http://%s:9090/api/v1/query?query=%s' % (address, query), timeout=3)[1])['data']['result']
+            got = json.loads(H.http('http://%s:9090/api/v1/query?query=count(up)' % address, timeout=3)[1])['data']['result']
             if got and int(float(got[0]['value'][1])) == len(PROBES):
                 return loki
         except Exception:
             pass
         time.sleep(2)
-    raise SystemExit('NOT RUN: the made-up probe results never reached the throwaway Prometheus')
+    raise SystemExit('NOT RUN: the made-up probes never reached the throwaway Prometheus')
 
-def metrics(down):
-    lines = []
-    for case, (job, address, _alert, _who) in PROBES.items():
-        metric = 'probe_failed_due_to_cel' if job.endswith('health') else 'probe_success'
-        bad = 1 if metric == 'probe_failed_due_to_cel' else 0
-        extra = ',env="test"' if job.startswith('dev1') else ''
-        lines.append('%s{job="%s",instance="%s",box="%s"%s} %d' % (metric, job, address, BOX[case], extra, bad if case in down else 1 - bad))
-    return '\n'.join(sorted(lines)) + '\n'
+def push(loki, entries):
+    """ONE request, oldest first, so no rule run sees half of them."""
+    now = time.time_ns()
+    attr = lambda k, val: {'key': k, 'value': {'stringValue': val}}
+    resources = []
+    for n, (service, env, tenant, severity, age, text) in enumerate(sorted(entries, key=lambda e: -e[4])):
+        res = [attr('service.name', service), attr('deployment.environment.name', env), attr('service.namespace', 'external')]
+        if tenant: res.append(attr('service.tenant.name', tenant))
+        ts = str(now - age * 10**9 - (len(entries) - n) * 10**6)
+        record = {'timeUnixNano': ts, 'observedTimeUnixNano': ts, 'severityNumber': 21 if severity == 'Fatal' else 13,
+                  'severityText': severity, 'body': {'stringValue': text}}
+        resources.append({'resource': {'attributes': res}, 'scopeLogs': [{'scope': {'name': 'proof'}, 'logRecords': [record]}]})
+    if resources:
+        H.http('http://%s:3100/otlp/v1/logs' % loki, json.dumps({'resourceLogs': resources}).encode(), {'Content-Type': 'application/json'})
 
 # ---------------------------------------------------------------- what arrived
 def received(work, what):
@@ -400,17 +493,16 @@ def received(work, what):
 def chat(work): return [a for post in received(work, 'chat') for a in post.get('alerts', []) if a.get('status') == 'firing']
 
 def heard(alerts, alert, key):
-    return any(a['labels'].get('alertname') == alert and (a['labels'].get('instance', '') == key or (key and key in a['labels'].get('event', '')))
+    return any(a['labels'].get('alertname', '') == alert and (a['labels'].get('instance', '') == key or (key and key in a['labels'].get('event', '')))
                for a in alerts)
 
-def person_lines(messages):
-    """(alert name, line, priority) for every line of every message Pushover accepted."""
-    out = []
-    for m in messages:
-        if m.get('accepted'):
-            title = m.get('title', '')
-            alert = title.split(' (', 1)[1][:-1] if ' (' in title else title
-            out += [(alert, line.strip(), int(m.get('priority', 0))) for line in m.get('message', '').splitlines() if line.strip()]
+def rings(work):
+    """{which: [messages]} of what Pushover accepted as ringing."""
+    out = {}
+    for m in received(work, 'person'):
+        if m.get('accepted') and str(m.get('priority')) == '2':
+            which = next((k for k, words in TITLES.items() if words in m.get('title', '')), 'unknown: ' + m.get('title', ''))
+            out.setdefault(which, []).append(m)
     return out
 
 def said(container):
@@ -421,20 +513,13 @@ def api(v, net, path):
     return json.loads(H.http('http://%s:3000%s' % (H.ip(name_of(v, 'grafana'), net), path), headers=H.API)[1])
 
 def contact_types(v, net):
-    """{contact point name: sorted types of its entries} for the person's two."""
-    out = {}
-    for c in api(v, net, '/api/v1/provisioning/contact-points'):
-        if c['name'].startswith('local-duty-person'):
-            out.setdefault(c['name'], []).append(c['type'])
-    return {name: sorted(types) for name, types in out.items()}
+    return sorted(c['type'] for c in api(v, net, '/api/v1/provisioning/contact-points') if c['name'] == 'local-duty-person-ring')
 
-def only(types, *wanted):
-    return len(types) == 2 and all(t == sorted(wanted) for t in types.values())
+def rule_health(v, net):
+    return {r['name']: r.get('health') for g in api(v, net, '/api/prometheus/grafana/api/v1/rules')['data']['groups'] for r in g['rules']}
 
-def rule_names(v, net):
-    return [r['name'] for g in api(v, net, '/api/prometheus/grafana/api/v1/rules')['data']['groups'] for r in g['rules']]
-
-NOT_RUN = {}   # variant -> why its result says nothing either way: a slow or starved box is never red
+def person_titles():
+    return [t.strip() for t in re.findall(r'(?m)^        title: (.+)$', read(RULES))]
 
 def starved(v):
     p = subprocess.run(H.DOCKER + ['inspect', name_of(v, 'grafana'), '--format', '{{.State.OOMKilled}}'], capture_output=True, text=True)
@@ -462,107 +547,197 @@ def wait_up(v, net, seconds=600):
         starved(v)
     return False
 
-# ---------------------------------------------------------------- judging
-def judge(v, work, net, up):
-    """Returns (failures, lines 'who got what')."""
-    _, settings, files_of, mode, _ = VARIANTS[v]
-    if not up:
-        starved(v)   # killed while the batch waited
-        log = said(name_of(v, 'grafana'))
-        why = 'another reason'
-        if 'user key not found' in log: why = 'user key not found'
-        # Grafana's log does not name the missing contact point: the same routes load in "one-file", so this is what differs.
-        elif 'alerting.notifications.routes.invalidFormat' in log: why = 'the routes are refused'
-        return ['grafana did not start: %s: %s' % (why, log[-900:])], []
-    bad, table = [], []
-    rules = rule_names(v, net)
-    if len([r for r in rules if r.startswith('Local Critical')]) != 6: bad.append('our alerts: not 6 Critical rules loaded')
-    for alert in (NA, UN, TNA, TUN, HAND):
-        if alert not in rules: bad.append('rule not loaded: ' + alert)
-    if api(v, net, '/api/v1/provisioning/policies').get('receiver') != 'local-platform-lead': bad.append('top route is not our chat')
-    alerts, messages = chat(work), received(work, 'person')
-    lines = person_lines(messages)
-    # our chat: everything it got before this change
-    for case, (_job, address, alert, _who) in PROBES.items():
-        if mode == 'normal' and not heard(alerts, alert, address): bad.append('%s: our chat did not hear of it' % case)
-    for case, log in LOGS.items():
-        if not heard(alerts, 'Local Critical alert %sxx' % log[3][0][:2], IDS[case]): bad.append('%s: our chat did not hear of it' % case)
-    if mode == 'normal' and not heard(alerts, HAND, ''): bad.append('hand rule: our chat did not hear of it')
-    if mode == 'blind' and not heard(alerts, NA, ''): bad.append('blind: our chat did not hear of it')
-    # the person
-    wanted = settings == 'on' and files_of == 'new'
-    log_text = said(name_of(v, 'grafana'))
-    if files_of == 'new':
-        word = {'on': 'duty person: ON', 'off': 'duty person: OFF', 'nofiles': 'duty person: NOT REACHED'}[settings]
-        if word not in log_text: bad.append('the log does not say "%s"' % word)
-    if wanted and not only(contact_types(v, net), 'pushover', 'webhook'):
-        bad.append('set up, but the contact points are %s' % contact_types(v, net))
-    if wanted and mode == 'normal':
-        if (NA, 'firing: ' + EAT, RING) in lines and not heard(alerts, NA, EAT):
-            bad.append('eat-me: rang the person, but our chat did not hear of it')
-        if any(a == HAND for a, _line, _p in lines) and not heard(alerts, HAND, ''):
-            bad.append('hand rule: went to the person and not to our chat')
-        for case, (_job, address, alert, who) in PROBES.items():
-            got = sorted({p for a, line, p in lines if a == alert and line == 'firing: ' + address})
-            table.append('  %-20s person: %s' % (case, {2: 'RINGS', 0: 'message', None: '-'}[got[-1] if got else None]))
-            if got != ([] if who is None else [who]):
-                bad.append('%s: the person got priority %s, wanted %s' % (case, got or 'nothing', 'nothing' if who is None else who))
-    if wanted:
-        for case, log in LOGS.items():
-            got = sorted({p for a, line, p in lines if a.startswith('Local Critical') and line == 'firing: ' + log[5]})
-            table.append('  %-20s person: %s' % (case, {2: 'RINGS', 0: 'message', None: '-'}[got[-1] if got else None]))
-            if got != ([] if log[4] is None else [log[4]]):
-                bad.append('%s: the person got priority %s, wanted %s' % (case, got or 'nothing', 'nothing' if log[4] is None else log[4]))
-        stray = sorted({a for a, _line, _p in lines if a == HAND or 'courier' in a or 'held' in a})
-        if stray: bad.append('the person got alerts that are not ours: %s' % stray)
-        if mode == 'blind' and (NA, 'firing: the check itself is failing', RING) not in lines:
-            quiet = (NA, 'firing: the check itself is failing', QUIET) in lines
-            bad.append('blind: the person got a quiet message, not a ring' if quiet else 'blind: nothing reached the person')
-    elif settings == 'nofiles':
-        if not messages: bad.append('nothing was even tried: the person route is not there')
-        if any(m.get('accepted') for m in messages): bad.append('Pushover accepted a message without the files')
-    elif messages:
-        bad.append('%d messages reached Pushover while the person is not set up' % len(messages))
-    if files_of != 'before' and settings == 'off':
-        sink = said(name_of(v, 'sink'))
-        if 'an alert was due to the duty person' not in sink: bad.append('alert-sink did not log the person copy')
-        if 'eatmeimfamous' in sink or 'Local service' in sink: bad.append("alert text in alert-sink's log")
-    return bad, table
+def start_failure(v):
+    starved(v)
+    log = said(name_of(v, 'grafana'))
+    why = 'user key not found' if 'user key not found' in log else 'another reason'
+    return 'grafana did not start: %s: %s' % (why, log[-900:])
 
-def recovery(v, base, work, net):
-    """The test address comes back: the person hears it, without ringing."""
-    rings = sum(1 for m in received(work, 'person') if str(m.get('priority')) == '2')
-    H.write(base + '/metrics/metrics', metrics(set(PROBES) - {'test-address'}))
-    print('batch: the test address comes back, waiting 450 s')
-    time.sleep(450)
+# ---------------------------------------------------------------- judging
+def rule_faults(v, net, files_of, mode):
+    have = rule_health(v, net)
     bad = []
-    lines = person_lines(received(work, 'person'))
-    if not any(line == 'resolved: ' + TEST_ADDRESS and p == -1 for _a, line, p in lines):
-        bad.append('the person never heard that the test address came back')
-    if sum(1 for m in received(work, 'person') if str(m.get('priority')) == '2') != rings:
-        bad.append('the phone rang again when one address came back')
+    if len([r for r in have if r.startswith('Local Critical')]) != 6: bad.append('our alerts: not 6 Critical rules loaded')
+    if files_of != 'before':
+        missing = [t for t in person_titles() if t not in have]
+        if missing: bad.append('rules not loaded: %s' % missing)
+        if mode != 'blind-gone':   # a query Grafana cannot run keeps a rule quiet for good: it must never be so
+            broken = [t for t in person_titles() if have.get(t) == 'error']
+            if broken: bad.append('rules in error: %s' % broken)
     return bad
 
+def chat_faults(work, scenario, files_of):
+    down, which, _wanted = SCENARIOS[scenario]
+    alerts, bad = chat(work), []
+    for case in down:
+        job, address, _box, _kind, name, _ring = PROBES[case]
+        if name and scenario != 'blind-gone' and not heard(alerts, name, address): bad.append('%s: our chat did not hear of it' % case)
+    for n, (_service, env, _tenant, severity, _age, text) in enumerate(lines(which)):
+        if severity != 'Fatal': continue
+        key = next((k for k in (order(i) for i in range(1, 7)) if k in text), 'DSP pricing' if 'DSP_PLATFORM' in text else
+                   'daily hard cap' if 'daily hard cap' in text else 'daily threshold')
+        if not any(a['labels'].get('alertname', '').startswith('Local Critical') and key in a['labels'].get('event', '') for a in alerts):
+            bad.append('line %d: our chat did not hear of it' % n)
+    if files_of == 'new' and which == 'all':
+        for name in (CHAT_STRIPE, CHAT_RECORD):
+            if not any(a['labels'].get('alertname') == name for a in alerts): bad.append('our chat did not get: ' + name)
+    if files_of == 'new' and which == 'quiet':
+        if any(a['labels'].get('alertname') in (CHAT_STRIPE, CHAT_RECORD) for a in alerts):
+            bad.append('our chat was told of 4 failures or one record line')
+    if scenario == 'blind-gone' and not heard(alerts, NA, ''): bad.append('blind: our chat did not hear of it')
+    if scenario == 'blind-lost':
+        for case, probe in PROBES.items():
+            if probe[0] == 'local-probes' and not heard(alerts, NA, probe[1]): bad.append('%s: our chat did not hear of it' % case)
+    if [a for a in alerts if a['labels'].get('team') == 'duty-person']: bad.append("a person's rule reached our chat")
+    return bad
+
+def phone_faults(work, got):
+    """What every ring must be, and what no message may hold."""
+    bad = []
+    messages = received(work, 'person')
+    if any(m.get('accepted') and str(m.get('priority')) != '2' for m in messages): bad.append('the person got a message that does not ring')
+    for m in (x for ms in got.values() for x in ms):
+        if (m.get('retry'), m.get('expire')) != ('60', '3600'): bad.append('a ring without retry and expire')
+        if 'Next: ' + NEXT_VALUE not in m.get('message', ''): bad.append('a ring without the next step')
+    text = json.dumps(messages)
+    for secret in [order(i) for i in range(1, 7)] + ['12.50', 'pi_1', 'evt_', 'signedRecord']:
+        if secret in text: bad.append('a phone message holds "%s"' % secret)
+    for which in ('paid', 'stripe', 'record'):
+        for m in got.get(which, []):
+            if "Don't refund anything in Stripe." not in m.get('message', ''): bad.append(which + ': the money text is not there')
+    return sorted(set(bad))
+
+def who_rang(got, wanted, prefix=''):
+    bad = []
+    extra, missing = sorted(set(got) - wanted), sorted(wanted - set(got))
+    if extra: bad.append('%srung for %s' % (prefix, extra))
+    if missing: bad.append('%snot rung for %s' % (prefix, missing))
+    return bad
+
+def address_faults(got, down):
+    """Each address on the list is named in its ring, and no other address is."""
+    bad = []
+    for which in ('down', 'unhealthy', 'test'):
+        text = '\n'.join(m.get('message', '') for m in got.get(which, []))
+        for case in down:
+            if PROBES[case][5] == which and which in got and PROBES[case][1] not in text: bad.append('%s: not named in the %s ring' % (case, which))
+    listed = {p[1] for p in PROBES.values() if p[5]}
+    everything = '\n'.join(m.get('message', '') for ms in got.values() for m in ms)
+    for case, probe in PROBES.items():
+        if probe[1] not in listed and probe[1] in everything: bad.append('%s: named in a ring' % case)
+    return bad
+
+def readback(v, work):
+    p = subprocess.run(['bash', work + '/' + READBACK], capture_output=True, text=True, timeout=120,
+                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana')))
+    return p.returncode, p.stdout + p.stderr
+
+def table_of(got):
+    return ['  rung for %-9s %d message(s)' % (k, len(got[k])) for k in sorted(got)] or ['  nobody rung']
+
+def judge(v, work, net, up):
+    """The NORMAL scenarios. Returns (failures, lines)."""
+    _, settings, files_of, scenario, _ = VARIANTS[v]
+    if not up:
+        return [start_failure(v)], []
+    down, _which, wanted = SCENARIOS[scenario]
+    bad = rule_faults(v, net, files_of, scenario) + chat_faults(work, scenario, files_of)
+    got = rings(work)
+    log = said(name_of(v, 'grafana'))
+    if files_of == 'new':
+        word = {'on': 'duty person: ON', 'off': 'duty person: OFF', 'nofiles': 'duty person: NOT REACHED'}[settings]
+        if word not in log: bad.append('the log does not say "%s"' % word)
+        hours = 'opening hours NOT SET' if scenario != 'closed' else 'duty person: opening hours mon-sun'
+        if hours not in log: bad.append('the log does not say "%s"' % hours)
+    types = contact_types(v, net)
+    phone = settings in ('on', 'nofiles') and files_of == 'new'
+    if files_of != 'before' and types != (['pushover', 'webhook'] if phone else ['webhook']):
+        bad.append('%s: %s' % ('set up, but the phone entry is not there' if phone else 'not set up, but there is a phone entry', types))
+    if settings == 'on' and files_of == 'new':
+        bad += who_rang(got, wanted) + phone_faults(work, got)
+        if scenario == 'all': bad += address_faults(got, down)
+    elif settings == 'nofiles':
+        messages = received(work, 'person')
+        if not messages: bad.append('nothing was even tried on the phone')
+        if any(m.get('accepted') for m in messages): bad.append('Pushover accepted a message without the files')
+    elif received(work, 'person'):
+        bad.append('%d messages reached Pushover while nothing is set up' % len(received(work, 'person')))
+    if files_of == 'new' and settings == 'off':
+        sink = said(name_of(v, 'sink'))
+        if 'an alert was due to the duty person' not in sink: bad.append('alert-sink did not log the person copy')
+        if 'eatmeimfamous' in sink or 'Stripe' in sink: bad.append("alert text in alert-sink's log")
+    if v in ('person-on', 'off-readback'):
+        code, out = readback(v, work)
+        if code == 0: bad.append('the read-back passed without opening hours')
+        elif 'MISSING: the opening hours' not in out or 'MISSING: the next-step' in out or 'MISSING: DUTY_PERSON' in out:
+            bad.append('the read-back named the wrong things: ' + out[-400:])
+    if v == 'closed':
+        code, out = readback(v, work)
+        if code != 0 or 'PASS' not in out: bad.append('the read-back failed a complete set-up: ' + out[-400:])
+    return bad, table_of(got) if settings == 'on' else []
+
 def run_batch(batch, base, net, results):
+    """Variants of one scenario."""
+    scenario = VARIANTS[batch[0]][3]
+    down, which, _wanted = SCENARIOS[scenario]
     H.clean(net)
     H.d('network', 'create', '--internal', net)
-    loki = start_shared(base, net, set(PROBES))
+    loki = start_shared(base, net, down, lost=scenario == 'blind-lost')
     works = {}
     for v in batch:
         _, settings, files_of, _, _ = VARIANTS[v]
         works[v] = os.path.join(base, v)
         os.makedirs(works[v], exist_ok=True)
         os.chmod(works[v], 0o755)
-        text = prepare(v, works[v], settings, files_of)
+        # closed: opens three hours from now
+        text = prepare(v, works[v], settings, files_of, hours=(180, 300) if scenario == 'closed' else None)
         start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
     up = {v: wait_up(v, net) for v in batch}
-    H.push(loki, list(LOGS), cases=LOGS, ids=IDS)
-    print('batch', batch, ': up %s, lines pushed, waiting 200 s' % [v for v in batch if up[v]])
-    time.sleep(200)
+    push(loki, lines(which))
+    print('batch', batch, ': up %s, lines pushed, waiting 210 s' % [v for v in batch if up[v]])
+    time.sleep(210)
     for v in batch:
         results[v] = judge(v, works[v], net, up[v] and H.running(name_of(v, 'grafana')))
-    if 'person-on' in batch and not results['person-on'][0]:
-        results['person-on'][0].extend(recovery('person-on', base, works['person-on'], net))
+
+def timed(batch, base, net, results):
+    """timing and opening: looked at twice. Before: nothing yet. After: rung."""
+    scenario = VARIANTS[batch[0]][3]
+    down, which, wanted = SCENARIOS[scenario]
+    H.clean(net)
+    H.d('network', 'create', '--internal', net)
+    loki = start_shared(base, net, down)
+    works, started = {}, time.time()
+    for v in batch:
+        works[v] = os.path.join(base, v)
+        os.makedirs(works[v], exist_ok=True)
+        os.chmod(works[v], 0o755)
+        # opening: Eat Me opens 9 minutes from now
+        text = prepare(v, works[v], 'on', 'new', shortened=scenario != 'timing', hours=(9, 200) if scenario == 'opening' else None)
+        start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
+    up = {v: wait_up(v, net) for v in batch}
+    push(loki, lines(which))
+    ready = time.time()
+    early_at, late_at = (ready + 720, ready + 1200) if scenario == 'timing' else (started + 480, started + 990)
+    print('batch', batch, ': first look in %d s' % max(0, early_at - time.time()))
+    time.sleep(max(0, early_at - time.time()))
+    early = {v: set(rings(works[v])) for v in batch}
+    heard_early = {v: chat(works[v]) for v in batch}
+    print('batch', batch, ': second look in %d s' % max(0, late_at - time.time()))
+    time.sleep(max(0, late_at - time.time()))
+    for v in batch:
+        if not up[v] or not H.running(name_of(v, 'grafana')):
+            results[v] = ([start_failure(v)], [])
+            continue
+        got = rings(works[v])
+        bad = rule_faults(v, net, 'new', scenario)
+        if scenario == 'timing':
+            if early[v]: bad.append('rung before 15 minutes for %s' % sorted(early[v]))
+            if not any(a['labels'].get('alertname') == NA for a in heard_early[v]): bad.append('our chat had not heard of it at the first look')
+        else:
+            if early[v]: bad.append('rung before opening for %s' % sorted(early[v]))
+            if not any(a['labels'].get('alertname') == NA for a in heard_early[v]): bad.append('our chat had not heard of it before opening')
+        bad += who_rang(got, wanted) + phone_faults(works[v], got)
+        results[v] = (bad, table_of(got))
 
 def phases(v, base, net, results):
     """switch-on and way-back: one database, Grafana made again between steps."""
@@ -583,15 +758,17 @@ def phases(v, base, net, results):
         if subprocess.run(H.DOCKER + ['inspect', container], capture_output=True).returncode == 0:
             H.d('stop', '-t', '60', container)   # a clean stop: Grafana saves what it has already sent
             H.d('rm', container)
-        text = prepare(v, work, settings, files_of)
+        text = prepare(v, work, settings, 'new')
         if files_of == 'back':
             rev = before_rev()
-            H.write(os.path.join(work, LIVE), git_show(rev, LIVE))
-            os.remove(os.path.join(work, DUTY))
-            change = VARIANTS[v][0]
+            alerting = work + '/' + ALERTING
+            shutil.rmtree(alerting)
+            os.makedirs(alerting)
+            for path in H.run(['git', '-C', REPO, 'ls-tree', '--name-only', rev, ALERTING]).split():
+                H.write(os.path.join(work, path), git_show(rev, path).replace('for: 3m', 'for: 0s').replace('for: 15m', 'for: 0s'))
             files = {p: read(p) for p in PATCHED}
-            if change: change(files)
-            H.write(work + '/' + ALERTING + os.path.basename(WAYBACK), files[WAYBACK])
+            if VARIANTS[v][0]: VARIANTS[v][0](files)
+            H.write(alerting + os.path.basename(WAYBACK), files[WAYBACK])
             readable(work + '/grafana')
             text = git_show(rev, COMPOSE)
         start_grafana(v, work, net, text, hosts, volume)
@@ -603,73 +780,39 @@ def phases(v, base, net, results):
         if mode == 'switch':
             make('off', 'new')
             time.sleep(150)
-            if not only(contact_types(v, net), 'webhook'): bad.append('not set up: the contact points are %s' % contact_types(v, net))
+            if contact_types(v, net) != ['webhook']: bad.append('not set up: the entries are %s' % contact_types(v, net))
             if not heard(chat(work), NA, EAT): bad.append('not set up: our chat did not hear of it')
             if received(work, 'person'): bad.append('not set up: something reached Pushover')
             make('on', 'new')
-            if not only(contact_types(v, net), 'pushover', 'webhook'): bad.append('set up: the contact points are %s' % contact_types(v, net))
-            H.write(base + '/metrics/metrics', metrics({'eat-me', 'sign-in-fleet'}))
+            if contact_types(v, net) != ['pushover', 'webhook']: bad.append('set up: the entries are %s' % contact_types(v, net))
+            set_probes(base, {'eat-me', 'sign-in-fleet'})
             time.sleep(200)
             address = PROBES['sign-in-fleet'][1]
-            if not any(line == 'firing: ' + address and p == RING for _a, line, p in person_lines(received(work, 'person'))):
-                bad.append('set up: a new outage did not ring the person')
+            if not any(address in m.get('message', '') for m in rings(work).get('down', [])): bad.append('set up: a new outage did not ring')
             if not heard(chat(work), NA, address): bad.append('set up: our chat did not hear of it')
             make('off', 'new')
-            if not only(contact_types(v, net), 'webhook'): bad.append('taken out: the contact points are %s' % contact_types(v, net))
+            if contact_types(v, net) != ['webhook']: bad.append('taken out: the entries are %s' % contact_types(v, net))
         else:
             make('on', 'new')
             time.sleep(20)
-            if not only(contact_types(v, net), 'pushover', 'webhook'):
+            if contact_types(v, net) != ['pushover', 'webhook'] or not set(person_titles()) <= set(rule_health(v, net)):
                 bad.append('nothing to take back: %s' % contact_types(v, net))
             make('off', 'back')
             time.sleep(20)
             left = contact_types(v, net)
-            if left: bad.append('the contact points are still there: %s' % sorted(left))
-            if api(v, net, '/api/v1/provisioning/policies').get('receiver') != 'local-platform-lead': bad.append('top route is not our chat')
-            if len([r for r in rule_names(v, net) if r.startswith('Local Critical')]) != 6: bad.append('not 6 Critical rules after the way back')
+            if left: bad.append('the contact points are still there: %s' % left)
+            stayed = sorted(set(person_titles()) & set(rule_health(v, net)))
+            if stayed: bad.append('rules still there: %s' % stayed)
+            if len([r for r in rule_health(v, net) if r.startswith('Local Critical')]) != 6: bad.append('not 6 Critical rules after the way back')
     except AssertionError as e:
         bad.append(str(e))
     results[v] = (bad, [])
 
-def lost_probes(v, base, net, results):
-    """Everything healthy, then Prometheus goes away: Grafana turns every address it knows to "not answering"."""
-    H.clean(net)
-    H.d('network', 'create', '--internal', net)
-    start_shared(base, net, set())
-    work = os.path.join(base, v)
-    os.makedirs(work, exist_ok=True)
-    os.chmod(work, 0o755)
-    text = prepare(v, work, 'on', 'new')
-    start_grafana(v, work, net, text, start_stand_ins(v, work, net))
-    bad = []
-    if not wait_up(v, net):
-        results[v] = (['grafana did not start: ' + said(name_of(v, 'grafana'))[-900:]], [])
-        return
-    print(v, ': all healthy, waiting 150 s')
-    time.sleep(150)
-    if received(work, 'person') or [a for a in chat(work) if a['labels'].get('alertname') != HAND]:
-        bad.append('something was sent while everything was healthy')
-    H.d('stop', TAG + '-prometheus')
-    print(v, ': Prometheus stopped, waiting 300 s')
-    time.sleep(300)
-    messages = received(work, 'person')
-    rings = [m for m in messages if str(m.get('priority')) == '2']
-    quiet = [m for m in messages if str(m.get('priority')) == '0']
-    servers = {BOX[case] for case, probe in PROBES.items() if probe[2] == NA and probe[3] == RING}
-    heard_chat = {a['labels'].get('instance') for a in chat(work) if a['labels'].get('alertname') == NA}
-    wanted_chat = {probe[1] for probe in PROBES.values() if probe[0] == 'local-probes'}
-    table = ['  rings %d (servers on the list %d), quiet messages %d, addresses in our chat %d of %d'
-             % (len(rings), len(servers), len(quiet), len(heard_chat & wanted_chat), len(wanted_chat))]
-    if len(rings) != len(servers): bad.append('%d rings for %d servers' % (len(rings), len(servers)))
-    if len(quiet) != 1: bad.append('%d quiet messages, wanted 1' % len(quiet))
-    if wanted_chat - heard_chat: bad.append('our chat did not hear of %d addresses' % len(wanted_chat - heard_chat))
-    results[v] = (bad, table)
-
 def bad_name(v, base, results):
-    """compose must refuse a contacts file that is not there, and accept the one that is (so the refusal means something)."""
+    """compose must refuse a contacts or hours file that is not there, and leave the container that was there."""
     work = os.path.join(base, v)
     os.makedirs(work, exist_ok=True)
-    text = prepare('person-on', work, 'on', 'new')
+    text = prepare(v, work, 'on', 'new', hours=(180, 300))
     text = '\n'.join(l for l in text.splitlines() if 'container_name:' not in l) + '\n'
     H.write(work + '/docker-compose.yml', text)
     args = H.DOCKER + ['compose', '-p', TAG + '-badname', '--project-directory', work, '-f', work + '/docker-compose.yml', '--env-file', work + '/proof.env']
@@ -679,11 +822,14 @@ def bad_name(v, base, results):
         return subprocess.run(args + ['ps', '-a', '-q', 'grafana'], capture_output=True, text=True, env=clean_env()).stdout.strip()
 
     try:
-        for line, must_work in ((CONTACTS_LINE, True), ('DUTY_PERSON_CONTACTS=./grafana/duty-person/no-such-file.yaml\n', False)):
+        rows = ((CONTACTS_LINE + HOURS_LINE, True),
+                ('DUTY_PERSON_CONTACTS=./grafana/duty-person/no-such-file.yaml\n' + HOURS_LINE, False),
+                (CONTACTS_LINE + 'DUTY_PERSON_HOURS=./grafana/duty-person/no-such-hours.yaml\n', False))
+        for line, must_work in rows:
             H.write(work + '/proof.env', line)
             p = subprocess.run(args + ['create', '--force-recreate', 'grafana'], capture_output=True, text=True, env=clean_env())
-            if must_work and p.returncode: bad.append('compose refused the real file: ' + p.stderr[-400:])
-            if not must_work and not p.returncode: bad.append('compose accepted a contacts file that is not there')
+            if must_work and p.returncode: bad.append('compose refused the real files: ' + p.stderr[-400:])
+            if not must_work and not p.returncode: bad.append('compose accepted a file that is not there')
             if must_work:
                 first = container()
             elif not first or container() != first:
@@ -696,18 +842,18 @@ def watcher(v, base, results):
     change = VARIANTS[v][0]
     work = os.path.join(base, v)
     for folder in ('watch-observability', 'watch-status'):
-        shutil.copytree(os.path.join(REPO, folder), os.path.join(work, folder))
+        shutil.copytree(os.path.join(REPO, folder), os.path.join(work, folder), ignore=shutil.ignore_patterns('opening-hours'))
     if change:
         script = os.path.join(work, WATCH)
         with open(script) as f:
             text = f.read()
         H.write(script, H.cut(text, change[0], change[1]), 0o755)
-    p = subprocess.run(['bash', work + '/watch-observability/test/test.sh'], capture_output=True, text=True, timeout=600)
+    p = subprocess.run(['bash', work + '/watch-observability/test/test.sh'], capture_output=True, text=True, timeout=900)
     out = p.stdout + p.stderr
-    lines = out.strip().splitlines()
-    last = lines[-1] if lines else ''
+    rows = out.strip().splitlines()
+    last = rows[-1] if rows else ''
     if p.returncode or not last.endswith(', 0 failed'):
-        bad = [l for l in lines if l.startswith('FAIL')] or ['the tests did not finish: ' + out[-400:]]
+        bad = [l for l in rows if l.startswith('FAIL')] or ['the tests did not finish: ' + out[-400:]]
     else:
         bad = []
     results[v] = (bad, ['  ' + last])
@@ -717,7 +863,7 @@ set -e
 mkdir -p /stub /etc/watch-observability /etc/systemd/system
 for t in systemctl curl jq; do printf '#!/bin/sh\nexit 0\n' > /stub/$t; chmod 755 /stub/$t; done
 export PATH=/stub:$PATH
-cd /w
+cp -r /w /tmp/i && cd /tmp/i
 echo http://127.0.0.1/hook > /etc/watch-observability/webhook-url
 D=/etc/systemd/system/watch-observability.service.d/duty-person.conf
 say() { if [ -e $D ]; then echo "STATE $1 asks=$(grep -c /etc/watch-observability/duty-person- $D)"; else echo "STATE $1 asks=0"; fi; }
@@ -727,6 +873,11 @@ echo FAKE > /etc/watch-observability/duty-person-to
 bash install.sh >/dev/null; say one
 echo FAKE > /etc/watch-observability/duty-person-sender
 bash install.sh >/dev/null; say both
+echo FAKE > /etc/watch-observability/duty-person-next
+printf '# hours: test\nthu 600 1380\n' > opening-hours
+bash install.sh | grep -q '^opening hours: test$' && echo "HOURS said"
+[ -s /usr/local/lib/watch-observability/opening-hours ] && echo "HOURS placed"
+say three
 : > /etc/watch-observability/duty-person-to
 bash install.sh >/dev/null; say emptied
 '''
@@ -734,7 +885,7 @@ bash install.sh >/dev/null; say emptied
 def install_check(v, base, results):
     change = VARIANTS[v][0]
     work = os.path.join(base, v)
-    shutil.copytree(os.path.join(REPO, 'watch-observability'), work)
+    shutil.copytree(os.path.join(REPO, 'watch-observability'), work, ignore=shutil.ignore_patterns('opening-hours'))
     if change:
         with open(work + '/install.sh') as f:
             text = f.read()
@@ -744,14 +895,16 @@ def install_check(v, base, results):
                        capture_output=True, text=True, timeout=600)
     got = dict(l.split()[1:3] for l in p.stdout.splitlines() if l.startswith('STATE '))
     bad = []
-    if p.returncode or len(got) != 4:
+    if p.returncode or len(got) != 5:
         bad = ['install.sh did not finish: ' + (p.stdout + p.stderr)[-500:]]
     else:
         if got['empty'] != 'asks=0': bad.append('empty files: the unit already asks for them')
         if got['one'] != 'asks=0': bad.append('one file: the unit already asks for them')
         if got['both'] != 'asks=2': bad.append('both files: the unit does not ask for both')
+        if got['three'] != 'asks=3': bad.append('next step written: the unit does not ask for it')
         if got['emptied'] != 'asks=0': bad.append('emptied: the unit still asks for them')
         if 'MODES 600 600' not in p.stdout: bad.append('the two files are not 0600')
+        if 'HOURS said' not in p.stdout or 'HOURS placed' not in p.stdout: bad.append('the opening hours were not installed')
     results[v] = (bad, [])
 
 def main():
@@ -760,32 +913,36 @@ def main():
     a = ap.parse_args()
     names = a.only.split(',') if a.only else list(VARIANTS)
     if any(n not in VARIANTS for n in names): raise SystemExit('unknown variant; known: ' + ', '.join(VARIANTS))
-    in_docker = [v for v in names if VARIANTS[v][3] != 'watcher']
+    mode = lambda v: VARIANTS[v][3]
+    in_docker = [v for v in names if mode(v) != 'watcher']
     if in_docker:
         if subprocess.run(['docker', 'info'], capture_output=True).returncode: H.DOCKER[:0] = ['sudo', '-n']
         H.d('info', '--format', '{{.ServerVersion}}')
     base = tempfile.mkdtemp(prefix=TAG + '-'); os.chmod(base, 0o755)
     net, results = TAG + '-net', {}
     print('repo', REPO, '| work', base)
+
+    def folder(name):
+        top = os.path.join(base, name)
+        os.makedirs(top); os.chmod(top, 0o755)
+        return top
+
     try:
-        for v in [v for v in names if VARIANTS[v][3] == 'watcher']:
+        for v in [v for v in names if mode(v) == 'watcher']:
             watcher(v, base, results)
-        normal = [v for v in names if VARIANTS[v][3] in ('normal', 'blind')]
-        for n in range(0, len(normal), a.batch):
-            top = os.path.join(base, str(n))
-            os.makedirs(top); os.chmod(top, 0o755)
-            run_batch(normal[n:n + a.batch], top, net, results)
-        for v in [v for v in names if VARIANTS[v][3] == 'lost']:
-            top = os.path.join(base, v + '-run')
-            os.makedirs(top); os.chmod(top, 0o755)
-            lost_probes(v, top, net, results)
-        for v in [v for v in names if VARIANTS[v][3] in ('switch', 'back')]:
-            top = os.path.join(base, v + '-run')
-            os.makedirs(top); os.chmod(top, 0o755)
-            phases(v, top, net, results)
-        for v in [v for v in names if VARIANTS[v][3] == 'badname']:
+        for scenario in NORMAL:
+            mine = [v for v in names if mode(v) == scenario]
+            for n in range(0, len(mine), a.batch):
+                run_batch(mine[n:n + a.batch], folder('%s-%d' % (scenario, n)), net, results)
+        for scenario in ('opening', 'timing'):
+            mine = [v for v in names if mode(v) == scenario]
+            for n in range(0, len(mine), a.batch):
+                timed(mine[n:n + a.batch], folder('%s-%d' % (scenario, n)), net, results)
+        for v in [v for v in names if mode(v) in ('switch', 'back')]:
+            phases(v, folder(v + '-run'), net, results)
+        for v in [v for v in names if mode(v) == 'badname']:
             bad_name(v, base, results)
-        for v in [v for v in names if VARIANTS[v][3] == 'install']:
+        for v in [v for v in names if mode(v) == 'install']:
             install_check(v, base, results)
     finally:
         if in_docker: H.clean(net)
@@ -805,7 +962,7 @@ def main():
             word = 'RED, as it must be' if ok else 'NOT RED FOR "%s" (the switch-off proves nothing)' % must
         wrong += not ok
         print('\n%s  %s: %s' % ('ok  ' if ok else 'FAIL', v, word))
-        if v in ('person-on', 'lost-probes', 'off-grouping', 'watcher'): print('\n'.join(table))
+        if must is None or not ok: print('\n'.join(table))
         for b in bad[:12]: print('   -', b)
         if len(bad) > 12: print('   - and %d more' % (len(bad) - 12))
     print('\n%d of %d variants run, %d wrong' % (len(results), len(VARIANTS), wrong))
