@@ -6,8 +6,9 @@
 #   FLEET_PERSON_TO      the fleet person's own Pushover user key            secrets/fleet-person-to
 #   DUTY_PERSON_SENDER   our application token, the same file as for ours    secrets/duty-person-sender
 # The container's start puts "not-set" where a file is missing, so Grafana starts either way.
-# NO "$" anywhere else in the settings. The text holds the orders' links (each ends in the order number) and no name,
-# address or phone number. The instruction comes FIRST: Pushover cuts a long message.
+# NO "$" anywhere else in the settings. NO ORDER LEAVES BY PHONE (Pushover is an outside company): no order number and no
+# link to an order, only how many, what to do and the fleet screen. The links are in the mail. No name, address or phone
+# number. ops/fleet-person-proof.py is red for a message holding an order.
 apiVersion: 1
 contactPoints:
   - orgId: 1
@@ -23,11 +24,11 @@ contactPoints:
           retry: '60'
           expire: '1800'      # the list comes again after 30 minutes
           uploadImage: false
-          title: 'Local: ACT NOW, orders without a courier ({{ len .Alerts.Firing }} listed)'
+          title: 'Local: ACT NOW, orders without a courier ({{ len .Alerts.Firing }})'
           message: |-
-            Open each one now. The steps are in your email.
-            {{ range .Alerts.Firing }}{{ .Annotations.order_link }}
-            {{ end }}
+            Orders without a courier: {{ len .Alerts.Firing }}.
+            Open your fleet screen now: fleet.the-local.one/ops
+            Phone a courier and send the offer by hand, or end the order. Which orders, and the steps, are in your email.
   - orgId: 1
     name: fleet-held-orders-live
     receivers:
@@ -39,8 +40,8 @@ contactPoints:
           apiToken: '$__env{DUTY_PERSON_SENDER}'
           priority: '0'       # an ordinary message: a held order has hours
           uploadImage: false
-          title: 'Local: money is waiting for your decision ({{ len .Alerts.Firing }} listed)'
+          title: 'Local: money is waiting for your decision ({{ len .Alerts.Firing }})'
           message: |-
-            Today. The steps are in your email.
-            {{ range .Alerts.Firing }}{{ .Annotations.order_link }}
-            {{ end }}
+            Held orders waiting for your decision: {{ len .Alerts.Firing }}.
+            Open your fleet screen today: fleet.the-local.one/ops
+            Which orders, and the steps, are in your email.

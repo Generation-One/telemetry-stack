@@ -9,7 +9,7 @@ people, and the same alerts in our chat.
 
   before         the files before this change
   fleet-on       set up: the live fleet's person rung for orders without a courier, an ordinary message for a held order,
-                 nothing for test servers, the demo fleet or another fleet
+                 nothing for test servers, the demo fleet or another fleet; no phone message holds an order number or link
   same-key       our person and the fleet's person are the same human with the same key: both work
   not-set-up     no line in .env: nothing for Pushover
   key-missing    the line in .env but no key: Grafana starts, mail and chat as before, Pushover accepts nothing
@@ -24,7 +24,7 @@ On a host whose Docker is rootless (build1), start it inside Docker's network na
 usage: fleet-person-proof.py [--only v1,v2] [--batch N] [--keep]
 Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
 """
-import argparse, importlib.util, os, shutil, sys, tempfile, time
+import argparse, importlib.util, json, os, shutil, sys, tempfile, time
 
 spec = importlib.util.spec_from_file_location('duty', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'duty-person-proof.py'))
 D = importlib.util.module_from_spec(spec)
@@ -65,10 +65,22 @@ CASES = {
     'test-held':  ('dev',  'dev1a',     0, ('7709', held),  ('test', HELD),    True),
     'demo-7713':  ('prod', 'demo',      0, ('7713', c7713), None,              True),
     'other-7708': ('prod', 'chinatown', 0, ('7708', c7708), None,              True),
+    'test-7708':  ('dev',  'dev1a',     0, ('7708', c7708), ('test', COURIER), True),
+    'test-7713b': ('dev',  'dev1a',     0, ('7713', c7713), ('test', COURIER), True),
 }
 IDS = {name: '00000000-0000-4000-8000-%012d' % (122800 + n) for n, name in enumerate(CASES)}
-# what the fleet's person gets on the phone: case -> priority
-PHONE = {'live-7713': 2, 'live-7708': 2, 'live-held': 0}
+# what the fleet's person gets on the phone: which message -> (priority, how many orders it counts)
+PHONE = {COURIER: (2, 2), HELD: (0, 1)}
+SCREEN = 'fleet.the-local.one/ops'
+# the fleet messages carry no order, so they are told apart from our own person's by their titles
+TITLES = {COURIER: 'orders without a courier', HELD: 'money is waiting'}
+
+def which_message(m):
+    return next((which for which, words in TITLES.items() if words in m.get('title', '')), None)
+
+def counted(m):
+    tail = m.get('title', '').rsplit('(', 1)[-1].rstrip(')')
+    return int(tail) if tail.isdigit() else -1
 
 # ---------------------------------------------------------------- the switch-offs
 def off_mount(f):
@@ -79,6 +91,12 @@ def off_own_uid(f): f[PUSH] = H.cut(f[PUSH], '      - uid: fleet-courier-live-pu
 def off_test(f): f[PUSH] = H.cut(f[PUSH], '    name: fleet-courier-live\n', '    name: fleet-courier-test\n')
 def off_ring(f): f[PUSH] = H.cut(f[PUSH], "          priority: '2'", "          priority: '0'")
 def off_resolve(f): f[PUSH] = H.cut(f[PUSH], 'disableResolveMessage: true', 'disableResolveMessage: false')
+def off_order_link(f):
+    at = '            Open your fleet screen now: fleet.the-local.one/ops\n'
+    f[PUSH] = H.cut(f[PUSH], at, at + '            {{ range .Alerts.Firing }}{{ .Annotations.order_link }}\n            {{ end }}\n')
+def off_order_number(f):
+    at = '            Open your fleet screen today: fleet.the-local.one/ops\n'
+    f[PUSH] = H.cut(f[PUSH], at, at + '            {{ range .Alerts.Firing }}{{ .Labels.order_id }}\n            {{ end }}\n')
 def off_delete(f): f[FLEET] = H.cut(f[FLEET], 'deleteContactPoints:', 'ignored:').split('ignored:')[0]
 
 # name: (change, settings, files, words a switch-off must be red with)
@@ -95,8 +113,10 @@ VARIANTS = {
     'off-resolve':   (off_resolve, 'on',    'new',    'the second order waited for the next step'),
     'off-mount':     (off_mount,   'on',    'new',    'set up, but the phone entries are'),
     'off-not-set':   (off_not_set, 'nokey', 'new',    'did not start: user key not found'),
-    'off-test':      (off_test,    'on',    'new',    'test-7713: the phone got it'),
-    'off-ring':      (off_ring,    'on',    'new',    'live-7713: the phone got priority [0], wanted 2'),
+    'off-test':      (off_test,    'on',    'new',    'the courier message is [(2, 3)]'),
+    'off-ring':      (off_ring,    'on',    'new',    'the courier message is [(0, 2)]'),
+    'off-order-link':   (off_order_link,   'on', 'new', 'a phone message holds an order link'),
+    'off-order-number': (off_order_number, 'on', 'new', 'a phone message holds an order number'),
     'switch':        (None,        None,    'new',    None),
     'off-delete':    (off_delete,  None,    'new',    'taken out, but the phone entries are still there'),
     # On a database that already holds the mail entries, as the server's does: the phone entry would take the mail's place.
@@ -235,18 +255,20 @@ def judge(v, work, net, up):
     have = entries(v, net)
     if have != want_entries: bad.append('%s, but the phone entries are not as wanted: %s' % ('set up' if phone else 'not set up', have))
     messages = D.received(work, 'person')
-    ids = lambda m: [n for n, i in IDS.items() if i in m.get('message', '')]
-    theirs = [m for m in messages if ids(m)]
-    ours = [m for m in messages if not ids(m)]
+    sent = [json.dumps(m) for m in messages]   # no order may leave by phone, in any field of any message
+    if any(i in s for s in sent for i in IDS.values()): bad.append('a phone message holds an order number')
+    if any('/orders/' in s for s in sent): bad.append('a phone message holds an order link')
+    theirs = [m for m in messages if which_message(m)]
+    ours = [m for m in messages if not which_message(m)]
+    if any(SCREEN not in m.get('message', '') for m in theirs): bad.append('a phone message has no fleet screen address')
     if settings in ('on', 'same'):
         key = FLEET_VALUE if settings == 'on' else D.USER_VALUE
-        for case in CASES:
-            got = sorted({int(m.get('priority', 0)) for m in theirs if m.get('accepted') and m.get('user') == key and case in ids(m)})
-            table.append('  %-12s phone: %s' % (case, {2: 'RINGS', 0: 'message', None: '-'}[got[-1] if got else None]))
-            if case not in PHONE:
-                if got or any(case in ids(m) for m in theirs): bad.append('%s: the phone got it' % case)
-            elif got != [PHONE[case]]:
-                bad.append('%s: the phone got priority %s, wanted %s' % (case, got or 'nothing', PHONE[case]))
+        if [m for m in theirs if m.get('user') != key]: bad.append('a fleet message went to another key')
+        for which, wanted in PHONE.items():
+            got = sorted({(int(m.get('priority', 0)), counted(m)) for m in theirs if m.get('accepted') and which_message(m) == which})
+            table.append('  %-8s phone: %s' % (which, ', '.join('%s for %d order(s)' % ({2: 'RINGS', 0: 'message'}.get(p, p), n) for p, n in got) or '-'))
+            if got != [wanted]:
+                bad.append('phone: the %s message is %s, wanted %s' % (which, got or 'missing', [wanted]))
         for m in theirs:
             if str(m.get('priority')) == '2' and (m.get('retry'), m.get('expire')) != ('60', '1800'): bad.append('wrong retry or expire')
             if 'DSP_' in m.get('message', ''): bad.append('a log line is in the phone message')
@@ -308,7 +330,7 @@ def lost_key(batch, base, net, results):
     for v in batch:
         if bad[v]: continue
         if not mailed(v, 'first'): bad[v].append('the first order was never mailed, so nothing is proved')
-        if not any(m.get('accepted') and LATER_IDS['first'] in m.get('message', '') for m in D.received(works[v], 'person')):
+        if not any(m.get('accepted') and which_message(m) == HELD for m in D.received(works[v], 'person')):
             bad[v].append('the first order never reached the phone, so nothing is proved')
         H.write(works[v] + '/out/refuse', 'the key stops working\n')
     # Not sooner: Grafana re-sends a finished alert for 15 minutes, and a second order that lands on such a re-send can wait for
