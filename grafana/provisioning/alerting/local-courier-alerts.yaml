@@ -92,7 +92,7 @@ contactPoints:
             Either no free courier is in reach, or the offers sent were missed or declined. Do not wait for the system.
 
             What to do for each order:
-            1. Open the order, reload the page and check it is the right one. If it has a courier or has ended, leave it.
+            1. Open the order, reload the page and check it is the right one. If it has a courier, leave it. If the page says "Order completed - no actions available", it has ended: leave it. "Failed" alone does NOT mean it has ended: do step 4.
             2. Phone a courier who can take it. Ask them to open their app and be Available.
             3. Press Send Driver Offer, choose them and press Send Offer. They have 30 seconds to accept: stay on the phone until they have.
             4. If no courier can take it: open the Advanced tab, under Order Status set New Status to Ended, type a reason, press Apply, read the warning and press Confirm. The delivery is cancelled and the customer is refunded.
@@ -119,7 +119,7 @@ contactPoints:
             Either no free courier is in reach, or the offers sent were missed or declined. Do not wait for the system.
 
             What to do for each order:
-            1. Open the order, reload the page and check it is the right one. If it has a courier or has ended, leave it.
+            1. Open the order, reload the page and check it is the right one. If it has a courier, leave it. If the page says "Order completed - no actions available", it has ended: leave it. "Failed" alone does NOT mean it has ended: do step 4.
             2. Phone a courier who can take it. Ask them to open their app and be Available.
             3. Press Send Driver Offer, choose them and press Send Offer. They have 30 seconds to accept: stay on the phone until they have.
             4. If no courier can take it: open the Advanced tab, under Order Status set New Status to Ended, type a reason, press Apply, read the warning and press Confirm. The delivery is cancelled and the customer is refunded.
