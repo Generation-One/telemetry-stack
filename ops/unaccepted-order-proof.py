@@ -35,6 +35,7 @@ def load(name, file):
 
 H = load('held', 'held-order-email-proof.py')   # docker, http, cut helpers
 D = load('person', 'duty-person-proof.py')      # stand-ins (chat, Pushover, alert-sink) and the compose-made Grafana
+D.H = H                                         # one docker command list and one set of helpers for both
 REPO = H.REPO
 TAG = H.TAG = D.TAG = 't1224-unacc'
 ALERTING = 'grafana/provisioning/alerting/'
@@ -179,8 +180,8 @@ def up_variant(v, base, settings, files, volume=None):
     os.makedirs(work, exist_ok=True); os.chmod(work, 0o755)
     H.d('network', 'create', '--internal', '--label', TAG, net)
     loki = start_loki(v, work, net)
-    hosts = D.start_stand_ins(v, work, net)
-    D.start_grafana(v, work, net, prepare(v, work, settings, files), hosts, volume)
+    text = prepare(v, work, settings, files)          # first, as duty-person-proof.py does: alert-sink mounts its folder
+    D.start_grafana(v, work, net, text, D.start_stand_ins(v, work, net), volume)
     return work, net, loki
 
 def remove_variant(v):
@@ -293,12 +294,14 @@ def scenario(v, work, net, loki, settings):
         elif ours[0]['labels'].get('env') != 'test' or not ours[0].get('annotations', {}).get('summary', '').startswith('TEST box'):
             bad.append('dev: the test alert is not marked TEST')
     elif kind == 'lost':
-        push(loki, [placed()])
-        time.sleep(180)
+        # 150 s short of the 10 minute window, as in held-order-email-proof.py: the person is told at once, the line leaves
+        # the window, and only then Loki stops. The failing rule must reach our chat and never the person.
+        push(loki, [placed(age_ms=(600 - 150) * 1000)])
+        time.sleep(420)
         before = len(person(work))
         if before != 1: bad.append('lost-loki: the person got %d message(s) before Loki stopped, wanted 1' % before)
         H.d('stop', D.name_of(v, 'loki'))
-        time.sleep(300)
+        time.sleep(360)
         if len(person(work)) > before: bad.append('lost-loki: the person was told of the failing rule')
         failing = [a for a in chat_ours(work) if a.get('status') == 'firing' and not a['labels'].get('cancelled_at')]
         if not failing: bad.append('lost-loki: our chat did not hear that the rule fails')
