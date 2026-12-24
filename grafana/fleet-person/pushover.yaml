@@ -1,0 +1,46 @@
+# The fleet's duty person on their phone, by Pushover, BESIDE the mail (T-1224). NOT loaded from this folder:
+# docker-compose.yml puts it in the place of grafana/provisioning/alerting/local-fleet-person.yaml when the server's .env says
+# FLEET_PERSON_CONTACTS=./grafana/fleet-person/pushover.yaml (README, "The fleet's duty person on their phone").
+# Each entry is ADDED to the live contact point of the same name (the mail stays). Live fleet only: the test contact points
+# get nothing here. Two values, each from its own file on the server, never from git:
+#   FLEET_PERSON_TO      the fleet person's own Pushover user key            secrets/fleet-person-to
+#   DUTY_PERSON_SENDER   our application token, the same file as for ours    secrets/duty-person-sender
+# The container's start puts "not-set" where a file is missing, so Grafana starts either way.
+# NO "$" anywhere else in the settings. The text holds the orders' links (each ends in the order number) and no name,
+# address or phone number. The instruction comes FIRST: Pushover cuts a long message.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: fleet-courier-live
+    receivers:
+      - uid: fleet-courier-live-push
+        type: pushover
+        disableResolveMessage: true
+        settings:
+          userKey: '$__env{FLEET_PERSON_TO}'
+          apiToken: '$__env{DUTY_PERSON_SENDER}'
+          priority: '2'       # minutes count: rings until acknowledged
+          retry: '60'
+          expire: '1800'      # the list comes again after 30 minutes
+          uploadImage: false
+          title: 'Local: ACT NOW, orders without a courier ({{ len .Alerts.Firing }} listed)'
+          message: |-
+            Open each one now. The steps are in your email.
+            {{ range .Alerts.Firing }}{{ .Annotations.order_link }}
+            {{ end }}
+  - orgId: 1
+    name: fleet-held-orders-live
+    receivers:
+      - uid: fleet-held-orders-live-push
+        type: pushover
+        disableResolveMessage: true
+        settings:
+          userKey: '$__env{FLEET_PERSON_TO}'
+          apiToken: '$__env{DUTY_PERSON_SENDER}'
+          priority: '0'       # an ordinary message: a held order has hours
+          uploadImage: false
+          title: 'Local: money is waiting for your decision ({{ len .Alerts.Firing }} listed)'
+          message: |-
+            Today. The steps are in your email.
+            {{ range .Alerts.Firing }}{{ .Annotations.order_link }}
+            {{ end }}
