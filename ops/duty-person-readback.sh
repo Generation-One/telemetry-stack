@@ -21,7 +21,6 @@ hours=$(docker exec "$G" sed -n '1s/^# hours: //p' /etc/grafana/provisioning/ale
 if [ -z "$hours" ] || [ "$hours" = "NOT SET" ]; then no "the opening hours (ops/write-opening-hours.py, DUTY_PERSON_HOURS)"; else echo "ok: opening hours $hours"; fi
 phone=$(docker exec "$G" grep -c '^ *type: pushover$' /etc/grafana/provisioning/alerting/local-duty-person.yaml)
 if [ "${phone:-0}" -ge 1 ]; then echo "ok: the phone entry is in place"; else no "the phone entry (DUTY_PERSON_CONTACTS in .env)"; fi
-# a file changed after the start is not the one Grafana runs with
 # A rule that looks at something nobody watches never rings, and says nothing. Ask Prometheus and Loki from inside Grafana.
 ask() { docker exec "$G" curl -sS -m 20 -G "$1" --data-urlencode "query=$2"; }
 hosts=${RING_HOSTS:-"local.eatmeimfamous.com/merchant/api local.eatmeimfamous.com/merchant/kitchen fleet.the-local.one merchant-mt.generation.one noc.generation.one osrm.mt.generation.one apt2.the-local.one/debug fogbox-cmt.generation.one/debug"}
@@ -35,10 +34,10 @@ for s in ${RING_SERVICES:-global-noc merchant-coop merchant dsp}; do
   got=$(ask http://loki:3100/loki/api/v1/query "sum(count_over_time({service_name=\"$s\", deployment_environment_name!=\"dev\"}[26h]))") || got=""
   case "$got" in *'"value":['*) echo "ok: log lines from $s" ;; *) no "no log line from $s in 26 hours: its money and order rules see nothing";; esac
 done
-since=$(date -d "${started%.*}Z" +%s 2>/dev/null) || since=""
-[ -n "$since" ] || { no "when grafana started (cannot tell whether a restart is needed)"; since=9999999999; }
+# a file changed after the start is not the one Grafana runs with
 for f in grafana/duty-person/opening-hours.server.yaml grafana/provisioning/secrets/duty-person-to grafana/provisioning/secrets/duty-person-sender grafana/provisioning/secrets/duty-person-next; do
-  if [ -e "$f" ] && [ "$(stat -c %Y "$f")" -gt "$since" ]; then no "a restart: $f changed after grafana started"; fi
+  # both in UTC, written alike, so they compare as text
+  if [ -e "$f" ] && [[ "$(date -u -r "$f" +%Y-%m-%dT%H:%M:%S)" > "${started:0:19}" ]]; then no "a restart: $f changed after grafana started"; fi
 done
 [ "$bad" = 0 ] && echo "PASS" || echo "STOP: not ready to ring a person as set up"
 exit $bad
