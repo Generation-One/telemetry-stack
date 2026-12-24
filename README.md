@@ -504,6 +504,36 @@ Write `grafana/duty-person/<way>.yaml` with the same contact point name and uid,
 
 `python3 ops/duty-person-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about two hours in one go, never timed; a second copy with another `PROOF_TAG` and `--only` list runs beside it) starts throwaway Grafana 12.3.0, Loki, Prometheus, a receiver in place of our chat and a stand-in for Pushover on networks with no route out, and shows who is rung and when: the shipped 15 minutes, open, closed and at opening. Each switch-off must turn it red for its own reason. It also runs the watcher's tests and their switch-offs.
 
+## An order the restaurant did not accept (Local)
+
+Added 24 Dec 2026 (T-1224, finish-list row 5). When nobody presses Accept, Eat Me's Hub cancels the order 3 min 30 s after it was placed and refunds it, and wrote only an Information line: nobody outside the kitchen heard. Now **the restaurant person** (whoever answers restaurants while Eat Me is open) is rung for each such order, so they can ring the kitchen before the next customer is let down too. The first customer is still let down: the alert comes about 5 minutes after the order was placed (worked out, not measured).
+
+- **Rule:** `local-unaccepted-order`, in `grafana/provisioning/alerting/local-restaurant-order-alerts.yaml`. It matches the whole text `Scheduled cancel applied, Placed -> Ending` (G1.Merchant.Hub `OrderStateService.CancelScheduledOrder`). An unpaid order that runs out (`PendingPayment -> Ending`) and an order the kitchen rejects (another line) do not set it off. Window 10 minutes, `for: 0s`, `noDataState: OK`, `execErrState: Error`.
+- **One message per order.** The log hides the order's id, so two lines can be identical, and lines of one Hub often share one millisecond. Each line's `observed_timestamp` (nanoseconds) becomes the label `cancelled_at`, and both routes group by it: a second order is sent while the first alert is still open. No "resolved" message. `repeat_interval` (4 h) is longer than the window, so one order is sent once.
+- **Who gets it:** Eat Me's live lines (tenant `eatme`, named in the query and in the route) go to the contact point `restaurant-person`. Test box lines go to our own alert chat, marked TEST. Another restaurant, or the rule failing (no `cancelled_at`), falls to the top route: our own alert chat, never the person. It never reaches the fleet's duty person.
+- **What it says** (Pushover, rings until acknowledged): "Eat Me didn't accept an order and it was cancelled. Ring them now: is the kitchen tablet signed in?" and "Open Orders on the kitchen screen: the newest one marked Cancelled is it." No order number, no customer detail.
+- **Works only with the kitchen screen that moves** (v2.3.0-dev.4 or later): the old screen (2.2.2) rejects by itself and leaves another line.
+
+### Settings (on the alert server, never in git)
+
+| What | Where |
+|---|---|
+| The restaurant person's Pushover user key | `grafana/provisioning/secrets/restaurant-person-to` (`root:root`, `0640`) |
+| Our Pushover application token | the same `duty-person-sender` as the duty person (README, "A person as second receiver") |
+| The switch, last | `.env`: `RESTAURANT_PERSON_CONTACTS=./grafana/restaurant-person/pushover.yaml` |
+
+- Without the `.env` line the person's copy goes only to `alert-sink`, which logs one line without the text; Grafana's log says `restaurant person: OFF`. With it and both files filled: `restaurant person: ON`. With a file missing: `restaurant person: NOT REACHED`, and Grafana still starts.
+- **Another way of reaching them** (decided Mon 28 Dec): write `grafana/restaurant-person/<way>.yaml` with the same name and uid and another `type` and `settings`, name it in `.env`, recreate Grafana. The rule and routes stay.
+- **Another restaurant:** its tenant in the query and in the route, and the text must name the restaurant.
+
+### Roll-out and way back
+
+The move page is `arc/briefs/unaccepted-order-alert-move-1224.md` in the Local One workspace (how it goes on, how it is seen arriving on dev1, what is read back at the move). **Way back:** take the `.env` line out; for all of it, put the earlier `docker-compose.yml` and `local-live-alerts.yaml` back, delete `local-restaurant-order-alerts.yaml` and `local-restaurant-person.yaml`, copy `ops/unaccepted-order-way-back.yaml` into `grafana/provisioning/alerting/` for one start (`sudo docker compose up -d --no-deps --force-recreate --pull never grafana`), check Grafana is up, then delete that copy.
+
+### Proof
+
+`python3 ops/unaccepted-order-proof.py` (Docker with the compose plugin, `openssl`, this repo's git history; about 45 minutes, never timed): each variant gets its own throwaway Loki, Grafana 12.3.0, a stand-in for Pushover and one for our chat, on a network with no route out. It covers one order, two 2 minutes apart, three within a minute, **two in the same millisecond**, 30 quiet minutes, the lines that must stay quiet, a test box line, Loki lost, not set up, key missing, the way back, and 9 switch-offs that must each be red for their own case.
+
 ## Watching the watcher
 
 Added 11 Dec 2026 (T-1211, master plan part 09 step 1). The live alerts above can't announce their own death: if Grafana or Prometheus stops, nothing is sent. So a second, tiny check runs from another Local-owned server and watches them, and this stack watches it back.
