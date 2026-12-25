@@ -629,6 +629,12 @@ def routed(v):
     For a Grafana on an empty database: a restart on data that already holds the same routing writes no such line."""
     return H.wait_routing(name_of(v, 'grafana'))
 
+def routed_all(batch, up):
+    """{variant: routed(variant)} of those whose Grafana is up. One that stops during the wait is left out: it did not
+    start, and is judged as that."""
+    since = {v: routed(v) for v in batch if up[v]}
+    return {v: at for v, at in since.items() if H.running(name_of(v, 'grafana'))}
+
 def show(v, since, at, event='first line pushed'):
     """Notes and prints whether the routing from the files was in use at `at`. Not shown is red (main)."""
     line, why = H.routing_shown(since, at)
@@ -827,7 +833,7 @@ def run_batch(batch, base, net, results):
         text = prepare(v, works[v], settings, files_of, hours=(180, 300) if scenario in ('closed', 'blind-closed') else None)
         start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
     up = {v: wait_up(v, net) for v in batch}
-    since = {v: routed(v) for v in batch if up[v]}
+    since = routed_all(batch, up)
     entries = lines(which)
     sent = time.time()
     push(loki, entries)
@@ -857,7 +863,7 @@ def timed(batch, base, net, results):
     for v in batch:
         up[v] = wait_up(v, net)
         first = first or time.time()
-    since = {v: routed(v) for v in batch if up[v]}
+    since = routed_all(batch, up)
     sent = time.time()
     push(loki, lines(which))
     ready = time.time()
@@ -913,7 +919,7 @@ def short_blind(batch, base, net, results):
         text = prepare(v, works[v], 'on', 'new', shortened=False)
         start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
     up = {v: wait_up(v, net) for v in batch}
-    since = {v: routed(v) for v in batch if up[v]}
+    since = routed_all(batch, up)
     time.sleep(90)
     gone = time.time()
     set_probes(base, set(), lost=True)
