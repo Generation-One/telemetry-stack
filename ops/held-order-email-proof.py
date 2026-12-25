@@ -26,13 +26,14 @@ usage: held-order-email-proof.py [--only v1,v2] [--batch N] [--data-from DIR] [-
                files' routing: on one that does, nothing new is applied, and every variant that pushes is RED.
 Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
 """
-import argparse, calendar, html, json, os, re, shutil, signal, subprocess, sys, tempfile, time, urllib.request
+import argparse, calendar, html, http.client, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TAG = 't1223-proof'
 LOKI_IMAGE = os.environ.get('LOKI_IMAGE', 'grafana/loki:latest')
 MAIL_IMAGE = os.environ.get('MAIL_IMAGE', 'axllent/mailpit:v1.35.1')
 HTTPD_IMAGE = os.environ.get('HTTPD_IMAGE', 'prom/prometheus')
+PY_IMAGE = os.environ.get('PY_IMAGE', 'python:3.12-slim')
 # Plainly fake values.
 LOGIN, KEY = 'proof-login@example.invalid', 'PLAINLY-FAKE-SMTP-KEY'
 LIVE_TO, TEST_TO = 'fleet-person@example.invalid', 'tester@example.invalid'
@@ -164,10 +165,74 @@ def ip(name, net): return d('inspect', name, '--format', '{{(index .NetworkSetti
 
 def running(name): return d('inspect', name, '--format', '{{.State.Running}}') == 'true'
 
-def http(url, data=None, headers=None, timeout=10):
+_RETRYABLE_NET = (
+    TimeoutError,
+    socket.timeout,
+    ConnectionResetError,
+    ConnectionAbortedError,
+    BrokenPipeError,
+    http.client.RemoteDisconnected,
+    http.client.IncompleteRead,
+    http.client.BadStatusLine,
+)
+
+def _retryable_read_error(exc):
+    if isinstance(exc, urllib.error.HTTPError):
+        return False
+    if isinstance(exc, _RETRYABLE_NET):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        return isinstance(exc.reason, _RETRYABLE_NET)
+    return False
+
+def http(url, data=None, headers=None, timeout=10, retries=None):
     req = urllib.request.Request(url, data=data, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.status, r.read()
+    # Never retry anything that sends or changes: only pure GET reads with no body.
+    is_read = data is None and req.get_method() == 'GET'
+    attempts = (4 if retries is None else max(1, int(retries))) if is_read else 1
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read()
+        except Exception as e:
+            if attempt >= attempts or not _retryable_read_error(e):
+                raise
+            wait = min(6, 2 * attempt)
+            print('http GET retry %d/%d for %s after %s: %s (waiting %ds)' % (
+                attempt, attempts - 1, url, type(e).__name__, e, wait), flush=True)
+            time.sleep(wait)
+
+# Stand-in alert chat webhook receiver with a large TCP listen backlog and unique per-message filenames.
+CHAT_FAKE = r'''
+import http.server, itertools, os, time
+
+SEQ = itertools.count(1)
+
+def stamp():
+    return '%.6f-%06d' % (time.time(), next(SEQ))
+
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 128
+    allow_reuse_address = True
+    daemon_threads = True
+
+class Chat(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        with open('/www/posts/' + stamp(), 'wb') as f:
+            f.write(body)
+        data = b'ok\n'
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+os.makedirs('/www/posts', exist_ok=True)
+Server(('0.0.0.0', 8080), Chat).serve_forever()
+'''
 
 # ---------------------------------------------------------------- shared by the alert proofs that load this file
 def logs(container):
@@ -320,16 +385,16 @@ def start_variant(v, base, net, data_from, volume=None):
         for f in names:
             os.chmod(os.path.join(root, f), 0o644)
     www = work + '/www'
-    write(www + '/cgi-bin/alert', '#!/bin/sh\necho "Content-type: text/plain"; echo\ncat > /www/posts/$(date -u +%s).$$\necho ok\n', 0o755)
-    os.makedirs(www + '/posts'); os.chmod(www, 0o755); os.chmod(www + '/cgi-bin', 0o755); os.chmod(www + '/posts', 0o777)
+    write(www + '/chat.py', CHAT_FAKE)
+    os.makedirs(www + '/posts'); os.chmod(www, 0o755); os.chmod(www + '/posts', 0o777)
     certs = work + '/certs'; os.makedirs(certs)
     run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=mail-' + v,
          '-keyout', certs + '/key.pem', '-out', certs + '/cert.pem'])
     os.chmod(certs, 0o755); os.chmod(certs + '/key.pem', 0o644); os.chmod(certs + '/cert.pem', 0o644)
     STARTED.append((v, work))
     common = ['--network', net, '--label', TAG]
-    d('run', '-d', '--name', '%s-%s-chat' % (TAG, v), *common, '--network-alias', 'chat-' + v, '--memory', '64m',
-      '--entrypoint', '/bin/httpd', '-v', www + ':/www', HTTPD_IMAGE, '-f', '-p', '8080', '-h', '/www')
+    d('run', '-d', '--name', '%s-%s-chat' % (TAG, v), *common, '--network-alias', 'chat-' + v, '--memory', '128m',
+      '-v', www + ':/www', PY_IMAGE, 'python', '-u', '/www/chat.py')
     d('run', '-d', '--name', '%s-%s-mail' % (TAG, v), *common, '--network-alias', 'mail-' + v, '--memory', '256m', '-v', certs + ':/certs:ro',
       '-e', 'MP_SMTP_TLS_CERT=/certs/cert.pem', '-e', 'MP_SMTP_TLS_KEY=/certs/key.pem', '-e', 'MP_SMTP_REQUIRE_STARTTLS=true',
       '-e', 'MP_SMTP_AUTH=%s:%s' % (LOGIN, KEY), MAIL_IMAGE)
@@ -350,7 +415,7 @@ def wait_up(v, net, seconds=600):
         if not running(name):
             return False
         try:
-            if http('http://%s:3000/api/health' % ip(name, net), headers=API, timeout=3)[0] == 200:
+            if http('http://%s:3000/api/health' % ip(name, net), headers=API, timeout=3, retries=1)[0] == 200:
                 return True
         except Exception:
             pass
@@ -555,7 +620,7 @@ def start_loki(base, net):
     loki = ip(TAG + '-loki', net)
     for _ in range(60):
         try:
-            if http('http://%s:3100/ready' % loki, timeout=3)[0] == 200: return loki
+            if http('http://%s:3100/ready' % loki, timeout=3, retries=1)[0] == 200: return loki
         except Exception:
             time.sleep(2)
     raise SystemExit('NOT RUN: loki never became ready')

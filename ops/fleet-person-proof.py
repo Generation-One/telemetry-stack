@@ -303,71 +303,87 @@ def run_batch(batch, base, net, results):
     H.clean(net)
     H.d('network', 'create', '--internal', net)
     loki = D.start_shared(base, net, {'fleet-says'})
-    works = {}
-    for v in batch:
-        _, settings, files_of, _ = VARIANTS[v]
-        works[v] = os.path.join(base, v)
-        os.makedirs(works[v], exist_ok=True)
-        os.chmod(works[v], 0o755)
-        text = prepare(v, works[v], settings, files_of)
-        hosts = D.start_stand_ins(v, works[v], net)
-        start_mail(v, works[v], net)
-        start_grafana(v, works[v], net, text, hosts)
-    up = {v: D.wait_up(v, net) for v in batch}
-    since = D.routed_all(batch, up)
-    sent = H.push(loki, list(CASES), cases=CASES, ids=IDS)
-    print('batch', batch, ': up %s, lines pushed, waiting 200 s' % [v for v in batch if up[v]])
-    time.sleep(200)
-    for v in batch:
-        results[v] = judge(v, works[v], net, up[v] and H.running(D.name_of(v, 'grafana')), since.get(v))
-        if v in since: D.show(v, since[v], sent)
-        D.keep_run(v, works[v], lambda: H.mails(v, net))
+    works, kept = {}, set()
+    try:
+        for v in batch:
+            _, settings, files_of, _ = VARIANTS[v]
+            works[v] = os.path.join(base, v)
+            os.makedirs(works[v], exist_ok=True)
+            os.chmod(works[v], 0o755)
+            text = prepare(v, works[v], settings, files_of)
+            hosts = D.start_stand_ins(v, works[v], net)
+            start_mail(v, works[v], net)
+            start_grafana(v, works[v], net, text, hosts)
+        up = {v: D.wait_up(v, net) for v in batch}
+        since = D.routed_all(batch, up)
+        sent = H.push(loki, list(CASES), cases=CASES, ids=IDS)
+        print('batch', batch, ': up %s, lines pushed, waiting 200 s' % [v for v in batch if up[v]])
+        time.sleep(200)
+        for v in batch:
+            try:
+                results[v] = judge(v, works[v], net, up[v] and H.running(D.name_of(v, 'grafana')), since.get(v))
+                if v in since: D.show(v, since[v], sent)
+            finally:
+                D.keep_run(v, works[v], lambda: H.mails(v, net))
+                kept.add(v)
+    finally:
+        for v, work in works.items():
+            if v not in kept:
+                D.keep_run(v, work, lambda: H.mails(v, net))
 
 def lost_key(batch, base, net, results):
     """First order: mail and phone. The key stops working. The order leaves. A second order: its mail must not wait."""
     H.clean(net)
     H.d('network', 'create', '--internal', net)
     loki = D.start_shared(base, net, set())
-    works = {}
-    for v in batch:
-        works[v] = os.path.join(base, v)
-        os.makedirs(works[v], exist_ok=True)
-        os.chmod(works[v], 0o755)
-        text = prepare(v, works[v], 'on', 'new')
-        hosts = D.start_stand_ins(v, works[v], net)
-        start_mail(v, works[v], net)
-        start_grafana(v, works[v], net, text, hosts)
-    up = {v: D.wait_up(v, net) for v in batch}
-    since = D.routed_all(batch, up)
-    start = time.time()
-    sent = H.push(loki, ['first'], cases=LATER, ids=LATER_IDS)
-    print('batch', batch, ': first held order pushed, waiting 150 s')
-    time.sleep(150)
+    works, kept = {}, set()
+    try:
+        for v in batch:
+            works[v] = os.path.join(base, v)
+            os.makedirs(works[v], exist_ok=True)
+            os.chmod(works[v], 0o755)
+            text = prepare(v, works[v], 'on', 'new')
+            hosts = D.start_stand_ins(v, works[v], net)
+            start_mail(v, works[v], net)
+            start_grafana(v, works[v], net, text, hosts)
+        up = {v: D.wait_up(v, net) for v in batch}
+        since = D.routed_all(batch, up)
+        start = time.time()
+        sent = H.push(loki, ['first'], cases=LATER, ids=LATER_IDS)
+        print('batch', batch, ': first held order pushed, waiting 150 s')
+        time.sleep(150)
 
-    def mailed(v, name):
-        return any(LATER_IDS[name] in m['text'] + m['html'] for m in H.mails(v, net))
+        def mailed(v, name):
+            return any(LATER_IDS[name] in m['text'] + m['html'] for m in H.mails(v, net))
 
-    bad = {v: [] if up[v] else ['grafana did not start'] for v in batch}
-    for v in batch:
-        if bad[v]: continue
-        if not mailed(v, 'first'): bad[v].append('the first order was never mailed, so nothing is proved')
-        if not any(m.get('accepted') and which_message(m) == HELD for m in D.received(works[v], 'person')):
-            bad[v].append('the first order never reached the phone, so nothing is proved')
-        H.write(works[v] + '/out/refuse', 'the key stops working\n')
-    # Not sooner: Grafana re-sends a finished alert for 15 minutes, and a second order that lands on such a re-send can wait for
-    # the next step whatever the phone does. 1500 s is past that and well before the 10 minute step after it.
-    print('batch', batch, ': the key stops working; waiting until 1500 s after the first order')
-    time.sleep(max(0, start + 1500 - time.time()))
-    H.push(loki, ['second'], cases=LATER, ids=LATER_IDS)
-    print('batch', batch, ': second held order pushed, waiting 150 s')
-    time.sleep(150)
-    for v in batch:
-        if not bad[v] and not mailed(v, 'second'): bad[v].append('the second order waited for the next step')
-        if v in since:
-            bad[v] += H.stranger_faults(H.mails(v, net), since[v])
-            D.show(v, since[v], sent)
-        D.keep_run(v, works[v], lambda: H.mails(v, net))
-        results[v] = (bad[v], [])
+        bad = {v: [] if up[v] else ['grafana did not start'] for v in batch}
+        for v in batch:
+            if bad[v]: continue
+            if not mailed(v, 'first'): bad[v].append('the first order was never mailed, so nothing is proved')
+            if not any(m.get('accepted') and which_message(m) == HELD for m in D.received(works[v], 'person')):
+                bad[v].append('the first order never reached the phone, so nothing is proved')
+            H.write(works[v] + '/out/refuse', 'the key stops working\n')
+        # Not sooner: Grafana re-sends a finished alert for 15 minutes, and a second order that lands on such a re-send can wait for
+        # the next step whatever the phone does. 1500 s is past that and well before the 10 minute step after it.
+        print('batch', batch, ': the key stops working; waiting until 1500 s after the first order')
+        time.sleep(max(0, start + 1500 - time.time()))
+        H.push(loki, ['second'], cases=LATER, ids=LATER_IDS)
+        print('batch', batch, ': second held order pushed, waiting 150 s')
+        time.sleep(150)
+        for v in batch:
+            try:
+                if not bad[v] and not mailed(v, 'second'): bad[v].append('the second order waited for the next step')
+                if v in since:
+                    bad[v] += H.stranger_faults(H.mails(v, net), since[v])
+                    D.show(v, since[v], sent)
+                results[v] = (bad[v], [])
+            finally:
+                D.keep_run(v, works[v], lambda: H.mails(v, net))
+                kept.add(v)
+    finally:
+        for v, work in works.items():
+            if v not in kept:
+                D.keep_run(v, work, lambda: H.mails(v, net))
 
 def switched(v, base, net, results):
     """One database: off, on, off, as the README does it."""
@@ -384,21 +400,23 @@ def switched(v, base, net, results):
     start_mail(v, work, net)
     container = D.name_of(v, 'grafana')
     bad = []
-    for step, settings, want in (('at first', 'off', MAIL_ONLY), ('set up', 'on', WITH_PHONE), ('taken out', 'off', MAIL_ONLY)):
-        if step != 'at first':
-            H.d('stop', '-t', '60', container)
-            if D.KEPT[0]: H.write(os.path.join(D.KEPT[0], v, 'grafana-before-%s.log' % settings), H.logs(container))
-            H.d('rm', container)
-        start_grafana(v, work, net, prepare(v, work, settings, 'new'), hosts, volume)
-        if not D.wait_up(v, net):
-            bad.append('%s: grafana did not start: %s' % (step, D.said(container)[-600:]))
-            break
-        time.sleep(10)
-        have = entries(v, net)
-        if have != want:
-            word = 'taken out, but the phone entries are still there' if step == 'taken out' else '%s: the entries are not as wanted' % step
-            bad.append('%s: %s' % (word, have))
-    D.keep_run(v, work, lambda: H.mails(v, net))
+    try:
+        for step, settings, want in (('at first', 'off', MAIL_ONLY), ('set up', 'on', WITH_PHONE), ('taken out', 'off', MAIL_ONLY)):
+            if step != 'at first':
+                H.d('stop', '-t', '60', container)
+                if D.KEPT[0]: H.write(os.path.join(D.KEPT[0], v, 'grafana-before-%s.log' % settings), H.logs(container))
+                H.d('rm', container)
+            start_grafana(v, work, net, prepare(v, work, settings, 'new'), hosts, volume)
+            if not D.wait_up(v, net):
+                bad.append('%s: grafana did not start: %s' % (step, D.said(container)[-600:]))
+                break
+            time.sleep(10)
+            have = entries(v, net)
+            if have != want:
+                word = 'taken out, but the phone entries are still there' if step == 'taken out' else '%s: the entries are not as wanted' % step
+                bad.append('%s: %s' % (word, have))
+    finally:
+        D.keep_run(v, work, lambda: H.mails(v, net))
     results[v] = (bad, [])
 
 def main():

@@ -176,10 +176,17 @@ SCENARIOS = {
 
 # The stand-in: our chat on 8080, Pushover on 443 (TLS), a made-up prober on 9100.
 FAKE = r'''
-import email.parser, email.policy, http.server, json, os, ssl, threading, time, urllib.parse
+import email.parser, email.policy, http.server, itertools, json, os, ssl, threading, time, urllib.parse
+
+SEQ = itertools.count(1)
 
 def stamp():
-    return '%.6f' % time.time()
+    return '%.6f-%06d' % (time.time(), next(SEQ))
+
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 128
+    allow_reuse_address = True
+    daemon_threads = True
 
 class Base(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -195,7 +202,8 @@ class Base(http.server.BaseHTTPRequestHandler):
 
 class Chat(Base):
     def do_POST(self):
-        open('/out/chat/' + stamp(), 'wb').write(self.body())
+        with open('/out/chat/' + stamp(), 'wb') as f:
+            f.write(self.body())
         self.answer(200, b'ok\n')
 
 class Pushover(Base):
@@ -206,7 +214,8 @@ class Pushover(Base):
                   for p in message.iter_parts()}
         ok = self.path == '/1/messages.json' and fields.get('user') == 'FAKE-USER-VALUE' and fields.get('token') == 'FAKE-SENDER-VALUE'
         fields['accepted'] = ok
-        open('/out/person/' + stamp(), 'w').write(json.dumps(fields))
+        with open('/out/person/' + stamp(), 'w') as f:
+            f.write(json.dumps(fields))
         self.answer(200 if ok else 400, b'{"status":1}' if ok else b'{"status":0}')
 
 class Prober(Base):
@@ -224,11 +233,11 @@ class Prober(Base):
         self.answer(200, text.encode(), 'text/plain; version=0.0.4; charset=utf-8')
 
 def serve(port, handler, tls=False):
-    server = http.server.ThreadingHTTPServer(('0.0.0.0', port), handler)
+    server = Server(('0.0.0.0', port), handler)
     if tls:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain('/certs/cert.pem', '/certs/key.pem')
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 os.makedirs('/out/chat', exist_ok=True)
@@ -515,7 +524,7 @@ def start_shared(base, net, down, lost=False):
     address = H.ip(TAG + '-prometheus', net)
     for _ in range(60):
         try:
-            got = json.loads(H.http('http://%s:9090/api/v1/query?query=count(up)' % address, timeout=3)[1])['data']['result']
+            got = json.loads(H.http('http://%s:9090/api/v1/query?query=count(up)' % address, timeout=3, retries=1)[1])['data']['result']
             if got and int(float(got[0]['value'][1])) == len(PROBES):
                 return loki
         except Exception:
@@ -612,7 +621,7 @@ def wait_up(v, net, seconds=600):
             starved(v)
             return False
         try:
-            if H.http('http://%s:3000/api/health' % H.ip(container, net), headers=H.API, timeout=3)[0] == 200:
+            if H.http('http://%s:3000/api/health' % H.ip(container, net), headers=H.API, timeout=3, retries=1)[0] == 200:
                 time.sleep(5)
                 return H.running(container)
         except Exception:
@@ -646,12 +655,15 @@ def keep_run(v, work, mails=None):
     catcher), written out before its containers go. Never ends the run."""
     if not KEPT[0]: return
     top = os.path.join(KEPT[0], v)
-    try:
-        H.write(top + '/grafana.log', H.logs(name_of(v, 'grafana')))
-        if os.path.isdir(work + '/out'): shutil.copytree(work + '/out', top + '/received', dirs_exist_ok=True)
-        if mails: H.write(top + '/mails.json', json.dumps(mails(), indent=1))
-    except (Exception, SystemExit) as e:
-        print('could not keep what %s did: %s' % (v, e))
+    steps = [('log', lambda: H.write(top + '/grafana.log', H.logs(name_of(v, 'grafana')))),
+             ('received', lambda: os.path.isdir(work + '/out') and shutil.copytree(work + '/out', top + '/received', dirs_exist_ok=True))]
+    if mails:
+        steps.append(('mails', lambda: H.write(top + '/mails.json', json.dumps(mails(), indent=1))))
+    for what, write_it in steps:
+        try:
+            write_it()
+        except (Exception, SystemExit) as e:
+            print('could not keep %s of %s: %s' % (what, v, e))
 
 def start_failure(v):
     starved(v)
@@ -823,26 +835,34 @@ def run_batch(batch, base, net, results):
     H.clean(net)
     H.d('network', 'create', '--internal', net)
     loki = start_shared(base, net, down, lost=scenario in ('blind-lost', 'blind-closed'))
-    works = {}
-    for v in batch:
-        _, settings, files_of, _, _ = VARIANTS[v]
-        works[v] = os.path.join(base, v)
-        os.makedirs(works[v], exist_ok=True)
-        os.chmod(works[v], 0o755)
-        # closed: opens three hours from now
-        text = prepare(v, works[v], settings, files_of, hours=(180, 300) if scenario in ('closed', 'blind-closed') else None)
-        start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
-    up = {v: wait_up(v, net) for v in batch}
-    since = routed_all(batch, up)
-    entries = lines(which)
-    sent = time.time()
-    push(loki, entries)
-    print('batch', batch, ': up %s, %d lines pushed, waiting 210 s' % ([v for v in batch if up[v]], len(entries)))
-    time.sleep(210)
-    for v in batch:
-        results[v] = judge(v, works[v], net, up[v] and H.running(name_of(v, 'grafana')))
-        if v in since: show(v, since[v], sent, 'first line pushed' if entries else 'no lines here, the wait for rings began')
-        keep_run(v, works[v])
+    works, kept = {}, set()
+    try:
+        for v in batch:
+            _, settings, files_of, _, _ = VARIANTS[v]
+            works[v] = os.path.join(base, v)
+            os.makedirs(works[v], exist_ok=True)
+            os.chmod(works[v], 0o755)
+            # closed: opens three hours from now
+            text = prepare(v, works[v], settings, files_of, hours=(180, 300) if scenario in ('closed', 'blind-closed') else None)
+            start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
+        up = {v: wait_up(v, net) for v in batch}
+        since = routed_all(batch, up)
+        entries = lines(which)
+        sent = time.time()
+        push(loki, entries)
+        print('batch', batch, ': up %s, %d lines pushed, waiting 210 s' % ([v for v in batch if up[v]], len(entries)))
+        time.sleep(210)
+        for v in batch:
+            try:
+                results[v] = judge(v, works[v], net, up[v] and H.running(name_of(v, 'grafana')))
+                if v in since: show(v, since[v], sent, 'first line pushed' if entries else 'no lines here, the wait for rings began')
+            finally:
+                keep_run(v, works[v])
+                kept.add(v)
+    finally:
+        for v, work in works.items():
+            if v not in kept:
+                keep_run(v, work)
 
 def timed(batch, base, net, results):
     """timing and opening: looked at twice. Before: nothing yet. After: rung."""
@@ -851,93 +871,106 @@ def timed(batch, base, net, results):
     H.clean(net)
     H.d('network', 'create', '--internal', net)
     loki = start_shared(base, net, down)
-    works, started = {}, time.time()
-    for v in batch:
-        works[v] = os.path.join(base, v)
-        os.makedirs(works[v], exist_ok=True)
-        os.chmod(works[v], 0o755)
-        # opening: Eat Me opens 10 minutes from now (whole minutes, so 9 to 10)
-        text = prepare(v, works[v], 'on', 'new', shortened=scenario != 'timing', hours=(10, 200) if scenario == 'opening' else None)
-        start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
-    up, first = {}, None
-    for v in batch:
-        up[v] = wait_up(v, net)
-        first = first or time.time()
-    since = routed_all(batch, up)
-    sent = time.time()
-    push(loki, lines(which))
-    ready = time.time()
-    # timing: nothing can be 15 minutes old before the first Grafana has been up that long (first look at 14), and a rule cut
-    # to 3 minutes needs about 6 after the lines. opening: Eat Me opens 9 to 10 minutes after the start, and a muted alert is
-    # sent at its group's next step, up to 5 minutes after that. A batch too slow for those says nothing either way.
-    early_at, late_at = (first + 840, ready + 1200) if scenario == 'timing' else (started + 480, started + 1050)
-    if ready + (390 if scenario == 'timing' else 90) > early_at:
+    works, kept, started = {}, set(), time.time()
+    try:
         for v in batch:
-            NOT_RUN[v] = 'the batch took %d s to start, too long for these timings' % (ready - started)
-            results[v] = ([], [])
-            keep_run(v, works[v])
-        return
-    def wait_until(when):
-        while when > time.time():
-            time.sleep(max(0, min(100, when - time.time())))
-            if scenario == 'opening':
-                push(loki, lines('again'))
+            works[v] = os.path.join(base, v)
+            os.makedirs(works[v], exist_ok=True)
+            os.chmod(works[v], 0o755)
+            # opening: Eat Me opens 10 minutes from now (whole minutes, so 9 to 10)
+            text = prepare(v, works[v], 'on', 'new', shortened=scenario != 'timing', hours=(10, 200) if scenario == 'opening' else None)
+            start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
+        up, first = {}, None
+        for v in batch:
+            up[v] = wait_up(v, net)
+            first = first or time.time()
+        since = routed_all(batch, up)
+        sent = time.time()
+        push(loki, lines(which))
+        ready = time.time()
+        # timing: nothing can be 15 minutes old before the first Grafana has been up that long (first look at 14), and a rule cut
+        # to 3 minutes needs about 6 after the lines. opening: Eat Me opens 9 to 10 minutes after the start, and a muted alert is
+        # sent at its group's next step, up to 5 minutes after that. A batch too slow for those says nothing either way.
+        early_at, late_at = (first + 840, ready + 1200) if scenario == 'timing' else (started + 480, started + 1050)
+        if ready + (390 if scenario == 'timing' else 90) > early_at:
+            for v in batch:
+                NOT_RUN[v] = 'the batch took %d s to start, too long for these timings' % (ready - started)
+                results[v] = ([], [])
+                keep_run(v, works[v])
+                kept.add(v)
+            return
+        def wait_until(when):
+            while when > time.time():
+                time.sleep(max(0, min(100, when - time.time())))
+                if scenario == 'opening':
+                    push(loki, lines('again'))
 
-    print('batch', batch, ': first look in %d s' % max(0, early_at - time.time()))
-    wait_until(early_at)
-    early = {v: set(rings(works[v])) for v in batch}
-    heard_early = {v: chat(works[v]) for v in batch}
-    print('batch', batch, ': second look in %d s' % max(0, late_at - time.time()))
-    wait_until(late_at)
-    for v in batch:
-        if v in since: show(v, since[v], sent)
-        keep_run(v, works[v])
-        if not up[v] or not H.running(name_of(v, 'grafana')):
-            results[v] = ([start_failure(v)], [])
-            continue
-        got = rings(works[v])
-        bad = rule_faults(v, net, 'new', scenario)
-        if scenario == 'timing':
-            if early[v]: bad.append('rung before 15 minutes for %s' % sorted(early[v]))
-            if not any(a['labels'].get('alertname') == NA for a in heard_early[v]): bad.append('our chat had not heard of it at the first look')
-        else:
-            if early[v]: bad.append('rung before opening for %s' % sorted(early[v]))
-            for name in (NA, CHAT_STRIPE, CHAT_RECORD):
-                if not any(a['labels'].get('alertname') == name for a in heard_early[v]): bad.append('our chat had not heard before opening: ' + name)
-        bad += who_rang(got, wanted) + phone_faults(works[v], got)
-        results[v] = (bad, table_of(got))
+        print('batch', batch, ': first look in %d s' % max(0, early_at - time.time()))
+        wait_until(early_at)
+        early = {v: set(rings(works[v])) for v in batch}
+        heard_early = {v: chat(works[v]) for v in batch}
+        print('batch', batch, ': second look in %d s' % max(0, late_at - time.time()))
+        wait_until(late_at)
+        for v in batch:
+            if v in since: show(v, since[v], sent)
+            keep_run(v, works[v])
+            kept.add(v)
+            if not up[v] or not H.running(name_of(v, 'grafana')):
+                results[v] = ([start_failure(v)], [])
+                continue
+            got = rings(works[v])
+            bad = rule_faults(v, net, 'new', scenario)
+            if scenario == 'timing':
+                if early[v]: bad.append('rung before 15 minutes for %s' % sorted(early[v]))
+                if not any(a['labels'].get('alertname') == NA for a in heard_early[v]): bad.append('our chat had not heard of it at the first look')
+            else:
+                if early[v]: bad.append('rung before opening for %s' % sorted(early[v]))
+                for name in (NA, CHAT_STRIPE, CHAT_RECORD):
+                    if not any(a['labels'].get('alertname') == name for a in heard_early[v]): bad.append('our chat had not heard before opening: ' + name)
+            bad += who_rang(got, wanted) + phone_faults(works[v], got)
+            results[v] = (bad, table_of(got))
+    finally:
+        for v, work in works.items():
+            if v not in kept:
+                keep_run(v, work)
 
 def short_blind(batch, base, net, results):
     """The shipped delays: the prober goes away for 8 minutes and comes back. Our chat hears of it; nobody is rung."""
     H.clean(net)
     H.d('network', 'create', '--internal', net)
     start_shared(base, net, set())
-    works = {}
-    for v in batch:
-        works[v] = os.path.join(base, v)
-        os.makedirs(works[v], exist_ok=True)
-        os.chmod(works[v], 0o755)
-        text = prepare(v, works[v], 'on', 'new', shortened=False)
-        start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
-    up = {v: wait_up(v, net) for v in batch}
-    since = routed_all(batch, up)
-    time.sleep(90)
-    gone = time.time()
-    set_probes(base, set(), lost=True)
-    print('batch', batch, ': prober gone, waiting 480 s')
-    time.sleep(480)
-    set_probes(base, set())
-    print('batch', batch, ': prober back, waiting 240 s')
-    time.sleep(240)
-    for v in batch:
-        if v in since: show(v, since[v], gone, 'prober taken away')
-        keep_run(v, works[v])
-        if not up[v] or not H.running(name_of(v, 'grafana')):
-            results[v] = ([start_failure(v)], [])
-            continue
-        got = rings(works[v])
-        bad = rule_faults(v, net, 'new', 'short-blind') + chat_faults(works[v], 'short-blind', 'new')
-        results[v] = (bad + who_rang(got, set()), table_of(got))
+    works, kept = {}, set()
+    try:
+        for v in batch:
+            works[v] = os.path.join(base, v)
+            os.makedirs(works[v], exist_ok=True)
+            os.chmod(works[v], 0o755)
+            text = prepare(v, works[v], 'on', 'new', shortened=False)
+            start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
+        up = {v: wait_up(v, net) for v in batch}
+        since = routed_all(batch, up)
+        time.sleep(90)
+        gone = time.time()
+        set_probes(base, set(), lost=True)
+        print('batch', batch, ': prober gone, waiting 480 s')
+        time.sleep(480)
+        set_probes(base, set())
+        print('batch', batch, ': prober back, waiting 240 s')
+        time.sleep(240)
+        for v in batch:
+            if v in since: show(v, since[v], gone, 'prober taken away')
+            keep_run(v, works[v])
+            kept.add(v)
+            if not up[v] or not H.running(name_of(v, 'grafana')):
+                results[v] = ([start_failure(v)], [])
+                continue
+            got = rings(works[v])
+            bad = rule_faults(v, net, 'new', 'short-blind') + chat_faults(works[v], 'short-blind', 'new')
+            results[v] = (bad + who_rang(got, set()), table_of(got))
+    finally:
+        for v, work in works.items():
+            if v not in kept:
+                keep_run(v, work)
 
 def phases(v, base, net, results):
     """switch-on and way-back: one database, Grafana made again between steps."""
@@ -1007,7 +1040,8 @@ def phases(v, base, net, results):
             if len([r for r in rule_health(v, net) if r.startswith('Local Critical')]) != 6: bad.append('not 6 Critical rules after the way back')
     except AssertionError as e:
         bad.append(str(e))
-    keep_run(v, work)
+    finally:
+        keep_run(v, work)
     results[v] = (bad, [])
 
 def bad_name(v, base, results):
