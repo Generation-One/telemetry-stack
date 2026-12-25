@@ -582,6 +582,57 @@ def contact_types(v, net):
 def rule_health(v, net):
     return {r['name']: r.get('health') for g in api(v, net, '/api/prometheus/grafana/api/v1/rules')['data']['groups'] for r in g['rules']}
 
+RING_RULES = ('Ordering or delivery down for 15 minutes', 'Eat Me or the delivery company cannot take orders for 15 minutes')
+
+def wait_probe_window(variants, net, margin=15, timeout=150):
+    """Wait until every multi-service ring rule on `variants` has >= `margin` seconds (more than two 5 s Prometheus
+    scrape rounds) before its next evaluation, so set_probes() cannot land mid-scrape across an evaluation.
+    Returns (True, detail) on success or (False, reason) so the caller marks the batch NOT RUN rather than red."""
+    end = time.time() + timeout
+    last_why = 'timed out waiting for a safe evaluation window'
+    while time.time() < end:
+        left_all, ok = [], True
+        for v in variants:
+            if not H.running(name_of(v, 'grafana')):
+                return False, '%s: Grafana stopped while waiting for a safe evaluation window' % v
+            try:
+                groups = api(v, net, '/api/prometheus/grafana/api/v1/rules')['data']['groups']
+            except Exception as e:
+                last_why = '%s: could not read rules API: %s' % (v, e)
+                ok = False
+                break
+            seen = {}
+            for g in groups:
+                period = float(g.get('interval') or 0)
+                for r in g.get('rules') or ():
+                    if r.get('name') in RING_RULES:
+                        seen[r['name']] = (H.when(r.get('lastEvaluation')), period)
+            missing = [n for n in RING_RULES if n not in seen]
+            if missing:
+                last_why = '%s: ring rule(s) missing from rules API: %s' % (v, missing)
+                ok = False
+                break
+            now = time.time()
+            for name, (t_eval, period) in seen.items():
+                if not t_eval or t_eval < 1_000_000_000 or t_eval > now + 10 or period < margin * 2:
+                    last_why = '%s: unusable lastEvaluation/interval for %s (%r, %r)' % (v, name, t_eval, period)
+                    ok = False
+                    break
+                age = max(0.0, now - t_eval)
+                if age >= period:
+                    last_why = '%s: evaluation overdue for %s (age %.1f s >= %.0f s)' % (v, name, age, period)
+                    ok = False
+                    break
+                left_all.append(period - age)
+            if not ok:
+                break
+        if ok and left_all and min(left_all) >= margin:
+            return True, 'next ring-rule eval in %.1f s (margin >= %d s)' % (min(left_all), margin)
+        if ok and left_all:
+            last_why = 'next ring-rule eval in %.1f s (< %d s margin)' % (min(left_all), margin)
+        time.sleep(1)
+    return False, last_why
+
 def person_titles():
     return [t.strip() for t in re.findall(r'(?m)^        title: (.+)$', read(RULES))]
 
@@ -842,6 +893,17 @@ def run_batch(batch, base, net, results):
             start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
         up = {v: wait_up(v, net) for v in batch}
         since = routed_all(batch, up)
+        need_window = [v for v in batch if up[v] and scenario == 'all' and VARIANTS[v][1] == 'on' and VARIANTS[v][2] == 'new' and VARIANTS[v][4] is None]
+        if need_window:
+            ok, detail = wait_probe_window(need_window, net)
+            if not ok:
+                for v in batch:
+                    NOT_RUN[v] = 'safe probe window not available: ' + detail
+                    results[v] = ([], [])
+                    keep_run(v, works[v])
+                    kept.add(v)
+                return
+            print('batch', batch, ': safe probe window:', detail)
         entries = lines(which)
         sent = time.time()
         if scenario == 'blind-gone':
