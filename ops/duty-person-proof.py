@@ -749,7 +749,10 @@ def chat_faults(work, scenario, files_of):
     if files_of == 'new' and which == 'quiet':
         if any(a['labels'].get('alertname') in (CHAT_STRIPE, CHAT_RECORD) for a in alerts):
             bad.append('our chat was told of 4 failures or one record line')
-    if scenario == 'blind-gone' and not heard(alerts, NA, ''): bad.append('blind: our chat did not hear of it')
+    if scenario == 'blind-gone' and not heard(alerts, NA, ''):
+        missed = [case for case, probe in PROBES.items() if probe[0] == 'local-probes' and not heard(alerts, NA, probe[1])]
+        if missed:
+            bad.append('blind: our chat did not hear of it (missing: %s)' % ', '.join(missed))
     if scenario in ('blind-lost', 'blind-closed', 'short-blind'):
         for case, probe in PROBES.items():
             if probe[0] == 'local-probes' and not heard(alerts, NA, probe[1]): bad.append('%s: our chat did not hear of it' % case)
