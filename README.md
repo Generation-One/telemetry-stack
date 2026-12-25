@@ -489,7 +489,19 @@ It prints the week: **read it back** to the person who gave it. **Never edit the
 cd /opt/telemetry-stack && sudo python3 ops/duty-person-rules-check.py
 ```
 
-It ends `PASS`, or `RED` naming each rule that cannot ring: a query that fails, a rule that sees nothing, an error in Grafana's log in the last 24 hours, fewer than nine person rules, or a rules file Grafana has not loaded. It is read only and calls no Grafana API (a call with a made-up address would create an admin user). **Do not use the rule's health in Grafana for this:** a person rule shows as healthy while its query fails.
+It ends `PASS`, or `RED` naming what failed:
+- any person rule whose query fails, sees nothing, logged an evaluation error in Grafana in the last 24 hours, fewer than nine person rules, or a rules file Grafana has not loaded;
+- any failed delivery of a message to the phone (Pushover / `local-duty-person-ring`) or to the chat (`local-platform-lead` webhook) in Grafana's last 24 hours of logs, naming which channel failed;
+- any service a person alert reads the log of that sent zero `deployment_environment_name="prod"` lines to Loki within its expected window (`global-noc` 26h for daily `BooksCheckTask`, `merchant-coop` 2h for hourly `OrderStatisticsCalculationService`, Eat Me's Hub `merchant` with `service_tenant_name="eatme"` 2h for hourly `DspCoopFleetSyncTask`, and `dsp` with `service_tenant_name="localcoop"` 2h for 30-minute `DspCoopCustomerSyncTask`);
+- the live co-op's public `GET https://merchant-mt.generation.one/api/discovery` fetched from inside the Grafana container (checking both outbound HTTPS/DNS and that `signedRecord` is present, signed, and unexpired).
+
+The watcher on `osrm-mt-1` cannot be read from `observability.generation.one`: by default the script prints `not checked here` with the one command Ops runs on `osrm-mt-1` instead:
+
+```bash
+sudo journalctl -t watch-observability --since "24 hours ago" --no-pager | grep -E "webhook (answered|file)|could not be (posted|rung)|way answered|next step REFUSED" || true
+```
+
+(Pass `--watcher-log <file>` if you have copied that output locally and want the script to check it too.) Any question that could not be asked fails (`RED`), never `ok`. No secret, key, token, webhook URL, or person's address is printed. It is read only and calls no Grafana API (a call with a made-up address would create an admin user). **Do not use the rule's health in Grafana for this:** a person rule shows as healthy while its query fails. Unit tests (Python only, no container): `python3 ops/test-duty-person-rules-check.py`.
 
 ### Changing how the person is reached
 
