@@ -314,7 +314,7 @@ def run_batch(batch, base, net, results):
         start_mail(v, works[v], net)
         start_grafana(v, works[v], net, text, hosts)
     up = {v: D.wait_up(v, net) for v in batch}
-    since = {v: D.routed(v) for v in batch if up[v]}
+    since = D.routed_all(batch, up)
     sent = H.push(loki, list(CASES), cases=CASES, ids=IDS)
     print('batch', batch, ': up %s, lines pushed, waiting 200 s' % [v for v in batch if up[v]])
     time.sleep(200)
@@ -338,7 +338,7 @@ def lost_key(batch, base, net, results):
         start_mail(v, works[v], net)
         start_grafana(v, works[v], net, text, hosts)
     up = {v: D.wait_up(v, net) for v in batch}
-    since = {v: D.routed(v) for v in batch if up[v]}
+    since = D.routed_all(batch, up)
     start = time.time()
     sent = H.push(loki, ['first'], cases=LATER, ids=LATER_IDS)
     print('batch', batch, ': first held order pushed, waiting 150 s')
