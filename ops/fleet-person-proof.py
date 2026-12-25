@@ -21,8 +21,14 @@ people, and the same alerts in our chat.
   off-*          one protection removed; must be RED, and red for the stated reason (off-delete and off-own-uid run on one
                  database, as "switch" does)
 
+As in held-order-email-proof.py, whose helpers do it: no line is pushed until Grafana's log says it applied the routing
+from the files. Every variant that pushes prints that time and the push time, and is RED where it is not shown; mail to
+anyone but the fleet's person or the tester after that time fails it (the switch variants push nothing). Each variant's
+Grafana log, mails and what the stand-ins received are written to the --save folder. The switch-off that proves the check
+itself is off-routing-wait, in that script.
+
 On a host whose Docker is rootless (build1), start it inside Docker's network namespace.
-usage: fleet-person-proof.py [--only v1,v2] [--batch N] [--keep]
+usage: fleet-person-proof.py [--only v1,v2] [--batch N] [--keep] [--save DIR]
 Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
 """
 import argparse, importlib.util, json, os, shutil, sys, tempfile, time
@@ -226,14 +232,15 @@ WITH_PHONE = {'fleet-courier-live': ['email', 'pushover'], 'fleet-courier-test':
 MAIL_ONLY = {name: ['email'] for name in WITH_PHONE}
 
 # ---------------------------------------------------------------- judging
-def mail_faults(v, net):
+def mail_faults(v, net, since=None):
+    every = H.mails(v, net)
     got = []
-    for m in H.mails(v, net):
+    for m in [m for m in every if not H.strangers([m])]:
         which = COURIER if 'without a courier' in m['subject'] else HELD if 'waiting for' in m['subject'] else m['subject']
         who = 'live' if m['to'] == [H.LIVE_TO] else 'test' if m['to'] == [H.TEST_TO] else str(m['to'])
         inside = tuple(sorted(n for n, i in IDS.items() if i in m['text'] + m['html']))
         got.append((who, which, inside))
-    bad = []
+    bad = H.stranger_faults(every, since)   # to anyone else: judged apart, from when our routing was in use
     for who in ('live', 'test'):
         for which in (COURIER, HELD):
             want = tuple(sorted(n for n, c in CASES.items() if c[4] == (who, which)))
@@ -243,14 +250,14 @@ def mail_faults(v, net):
     if len(got) > 4: bad.append('mail: %d mails, wanted 4' % len(got))
     return bad
 
-def judge(v, work, net, up):
+def judge(v, work, net, up, since=None):
     _, settings, files_of, _ = VARIANTS[v]
     if not up:
         D.starved(v)   # killed while the batch waited
         log = D.said(D.name_of(v, 'grafana'))
         why = 'user key not found' if 'user key not found' in log else 'another reason'
         return ['grafana did not start: %s: %s' % (why, log[-900:])], []
-    bad, table = mail_faults(v, net), []
+    bad, table = mail_faults(v, net, since), []
     alerts = D.chat(work)
     for case, c in CASES.items():
         if not D.heard(alerts, 'Local Critical alert 77xx', IDS[case]): bad.append('%s: our chat did not hear of it' % case)
@@ -307,11 +314,14 @@ def run_batch(batch, base, net, results):
         start_mail(v, works[v], net)
         start_grafana(v, works[v], net, text, hosts)
     up = {v: D.wait_up(v, net) for v in batch}
-    H.push(loki, list(CASES), cases=CASES, ids=IDS)
+    since = {v: D.routed(v) for v in batch if up[v]}
+    sent = H.push(loki, list(CASES), cases=CASES, ids=IDS)
     print('batch', batch, ': up %s, lines pushed, waiting 200 s' % [v for v in batch if up[v]])
     time.sleep(200)
     for v in batch:
-        results[v] = judge(v, works[v], net, up[v] and H.running(D.name_of(v, 'grafana')))
+        results[v] = judge(v, works[v], net, up[v] and H.running(D.name_of(v, 'grafana')), since.get(v))
+        if v in since: D.show(v, since[v], sent)
+        D.keep_run(v, works[v], lambda: H.mails(v, net))
 
 def lost_key(batch, base, net, results):
     """First order: mail and phone. The key stops working. The order leaves. A second order: its mail must not wait."""
@@ -328,8 +338,9 @@ def lost_key(batch, base, net, results):
         start_mail(v, works[v], net)
         start_grafana(v, works[v], net, text, hosts)
     up = {v: D.wait_up(v, net) for v in batch}
+    since = {v: D.routed(v) for v in batch if up[v]}
     start = time.time()
-    H.push(loki, ['first'], cases=LATER, ids=LATER_IDS)
+    sent = H.push(loki, ['first'], cases=LATER, ids=LATER_IDS)
     print('batch', batch, ': first held order pushed, waiting 150 s')
     time.sleep(150)
 
@@ -352,6 +363,10 @@ def lost_key(batch, base, net, results):
     time.sleep(150)
     for v in batch:
         if not bad[v] and not mailed(v, 'second'): bad[v].append('the second order waited for the next step')
+        if v in since:
+            bad[v] += H.stranger_faults(H.mails(v, net), since[v])
+            D.show(v, since[v], sent)
+        D.keep_run(v, works[v], lambda: H.mails(v, net))
         results[v] = (bad[v], [])
 
 def switched(v, base, net, results):
@@ -372,6 +387,7 @@ def switched(v, base, net, results):
     for step, settings, want in (('at first', 'off', MAIL_ONLY), ('set up', 'on', WITH_PHONE), ('taken out', 'off', MAIL_ONLY)):
         if step != 'at first':
             H.d('stop', '-t', '60', container)
+            if D.KEPT[0]: H.write(os.path.join(D.KEPT[0], v, 'grafana-before-%s.log' % settings), H.logs(container))
             H.d('rm', container)
         start_grafana(v, work, net, prepare(v, work, settings, 'new'), hosts, volume)
         if not D.wait_up(v, net):
@@ -382,11 +398,13 @@ def switched(v, base, net, results):
         if have != want:
             word = 'taken out, but the phone entries are still there' if step == 'taken out' else '%s: the entries are not as wanted' % step
             bad.append('%s: %s' % (word, have))
+    D.keep_run(v, work, lambda: H.mails(v, net))
     results[v] = (bad, [])
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only'); ap.add_argument('--batch', type=int, default=4); ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--save')
     a = ap.parse_args()
     names = a.only.split(',') if a.only else list(VARIANTS)
     if any(n not in VARIANTS for n in names): raise SystemExit('unknown variant; known: ' + ', '.join(VARIANTS))
@@ -394,7 +412,9 @@ def main():
     H.d('info', '--format', '{{.ServerVersion}}')
     base = tempfile.mkdtemp(prefix=TAG + '-'); os.chmod(base, 0o755)
     net, results = TAG + '-net', {}
-    print('repo', REPO, '| work', base)
+    D.KEPT[0] = a.save or tempfile.mkdtemp(prefix=TAG + '-kept-')
+    os.makedirs(D.KEPT[0], exist_ok=True)
+    print('repo', REPO, '| work', base, '| Grafana logs, mails and what arrived are kept in', D.KEPT[0])
     try:
         normal = [v for v in names if v not in SWITCHED + LOST]
         for n in range(0, len(normal), a.batch):
@@ -421,13 +441,18 @@ def main():
             print('\nNOT RUN  ' + v + (' (%s)' % D.NOT_RUN[v] if v in D.NOT_RUN else '')); continue
         bad, table = results[v]
         must = VARIANTS[v][3]
-        if must is None:
+        line, why = D.SHOWN.get(v, ('', []))
+        if why:   # red whatever else it shows: a switch-off red for its own words too
+            ok, word = False, 'RED: the routing from the files was not shown in use at the push'
+            bad = why + bad
+        elif must is None:
             ok, word = not bad, 'GREEN' if not bad else 'RED (wanted green)'
         else:
             ok = any(must in b for b in bad)
             word = 'RED, as it must be' if ok else 'NOT RED FOR "%s" (the switch-off proves nothing)' % must
         wrong += not ok
         print('\n%s  %s: %s' % ('ok  ' if ok else 'FAIL', v, word))
+        if line: print('   ' + line)
         if v in ('fleet-on', 'same-key'): print('\n'.join(table))
         for b in bad[:12]: print('   -', b)
         if len(bad) > 12: print('   - and %d more' % (len(bad) - 12))

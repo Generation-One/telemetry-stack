@@ -417,7 +417,7 @@ Added 24 Dec 2026 (T-1224). The mail account sends 300 a day for everything and 
 - **Another way instead of Pushover:** edit `grafana/fleet-person/pushover.yaml` (or name another file in `.env`), keep names and uids, **put no order number or order link in the text**, and **keep `disableResolveMessage: true`**: with it off, a way that fails at its "it is over" message holds the finished orders in the mail's group, and the next order's mail waits for the next step (an hour for held orders).
 - **Pushover's free limit** is 10,000 messages a month for the account that owns our application, shared by everything we send (pushover.net/api, read 24 Dec). One list every 30 minutes all month is about 1,440.
 - **Way back:** take the line out of `.env` and run step 4's command: the phone entries are removed, the mail entries stay. Do this **before** going back on the courier or held-order alerts. Never delete `local-fleet-person.yaml` under this `docker-compose.yml`: the container then cannot start.
-- **Proof:** `python3 ops/fleet-person-proof.py` (as for `ops/duty-person-proof.py`, which it builds on; about an hour, never timed).
+- **Proof:** `python3 ops/fleet-person-proof.py` (as for `ops/duty-person-proof.py`, which it builds on; about an hour, never timed). Like it, it pushes no line until Grafana uses the routing from the files, is red for a run where that is not shown, and keeps what each run did in the folder it prints.
 
 ## A person as second receiver of our own alerts (Local)
 
