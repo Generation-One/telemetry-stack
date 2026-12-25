@@ -21,8 +21,14 @@ What counts is what the stand-ins RECEIVED, never Grafana's word.
   way-back     README "Way back" on the same data: the rule and both contact point entries are gone
   off-*        one protection removed; must be RED, and red for the stated case
 
+As in held-order-email-proof.py, whose helpers do it: no line is pushed until Grafana's log says it applied the routing
+from the files. Every variant that pushes prints that time and the time of its first push, and is RED where it is not
+shown (way-back pushes nothing). There is no mail catcher here, so nothing is said about mail. Each variant's Grafana log
+and what the stand-ins received are written to the --save folder. The switch-off that proves the check itself is
+off-routing-wait, in that script.
+
 The kit (run.sh) starts this inside rootless Docker's network namespace on build1: it reaches containers by address.
-usage: unaccepted-order-proof.py [--only v1,v2] [--parallel N] [--keep]
+usage: unaccepted-order-proof.py [--only v1,v2] [--parallel N] [--keep] [--save DIR]
 Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
 """
 import argparse, concurrent.futures, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, time
@@ -52,6 +58,7 @@ CONTACTS_LINE = 'RESTAURANT_PERSON_CONTACTS=./grafana/restaurant-person/pushover
 SAY = ["Eat Me didn't accept an order and it was cancelled. Ring them now: is the kitchen tablet signed in?",
        'Open Orders on the kitchen screen: the newest one marked Cancelled is it.']
 PRINT = threading.Lock()
+SENT = threading.local()   # .first: when this variant's thread pushed its first line
 
 def say(*a):
     with PRINT: print(*a, flush=True)
@@ -78,6 +85,7 @@ def push(loki, lines):
                'severityText': 'Information', 'body': {'stringValue': text},
                'attributes': [attr('scope_name', 'G1.Merchant.Hub.Domains.Orders.Services.OrderStateService')]}
         resources.append({'resource': {'attributes': res}, 'scopeLogs': [{'scope': {'name': 'OrderStateService'}, 'logRecords': [rec]}]})
+    SENT.first = getattr(SENT, 'first', None) or time.time()
     H.http('http://%s:3100/otlp/v1/logs' % loki, json.dumps({'resourceLogs': resources}).encode(), {'Content-Type': 'application/json'})
 
 def placed(where=EATME, age_ms=0, extra=0, t=7): return (PLACED.format(t=t), where, age_ms, extra)
@@ -332,6 +340,7 @@ def way_back(v, base, files):
     types = sorted(c['type'] for c in D.api(v, net, '/api/v1/provisioning/contact-points') if c['name'] == 'restaurant-person')
     if rule_health(v, net) is None or types != ['pushover', 'webhook']:
         return ['nothing to take back: the new files were not loaded (contact point %s)' % types]
+    H.write(os.path.join(D.KEPT[0], v, 'grafana-before-back.log'), H.logs(D.name_of(v, 'grafana')))
     H.d('rm', '-f', D.name_of(v, 'grafana'))
     rev = before_rev()
     alerting = work + '/' + ALERTING
@@ -378,8 +387,13 @@ def run_variant(v, base):
         if types != (['pushover', 'webhook'] if settings in ('on', 'nofiles') else ['webhook']):
             bad.append('the restaurant-person contact point has %s' % types)
         if D.api(v, net, '/api/v1/provisioning/policies').get('receiver') != 'local-platform-lead': bad.append('top route is not our chat')
+        since = D.routed(v)
         say(v, ': up, scenario', kind)
+        SENT.first = None
         bad += scenario(v, work, net, loki, settings)
+        line, why = H.routing_shown(since, SENT.first)
+        D.SHOWN[v] = (line, why)
+        say(v + ':', line)
         if not H.running(D.name_of(v, 'grafana')):   # its counts say nothing about the files
             return ['NOT RUN: Grafana stopped during the scenario (%s)' % ('killed for memory' if starved(v) else 'not for memory')]
         if kind not in ('lost',) and rule_health(v, net) == 'error': bad.append('the rule is in error')
@@ -389,18 +403,23 @@ def run_variant(v, base):
     except Exception as e:   # a step that broke is never a red row
         return ['NOT RUN: %s: %s' % (type(e).__name__, str(e)[:300])]
     finally:
+        D.keep_run(v, os.path.join(base, v))   # before its containers go
         remove_variant(v)
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only'); ap.add_argument('--parallel', type=int, default=6); ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--save')
     a = ap.parse_args()
     names = a.only.split(',') if a.only else list(VARIANTS)
     if any(n not in VARIANTS for n in names): raise SystemExit('unknown variant; known: ' + ', '.join(VARIANTS))
     if subprocess.run(['docker', 'info'], capture_output=True).returncode: H.DOCKER[:0] = ['sudo', '-n']
     H.d('info', '--format', '{{.ServerVersion}}')
     base = tempfile.mkdtemp(prefix=TAG + '-'); os.chmod(base, 0o755)
+    D.KEPT[0] = a.save or tempfile.mkdtemp(prefix=TAG + '-kept-')
+    os.makedirs(D.KEPT[0], exist_ok=True)
     say('repo', REPO, '| work', base, '| head', H.run(['git', '-C', REPO, 'rev-parse', 'HEAD']))
+    say('Grafana logs and what arrived are kept in', D.KEPT[0])
     results = {}
     clean_all()
     try:
@@ -418,9 +437,13 @@ def main():
             print('\nNOT RUN  ' + v); notrun += 1; continue
         bad = results[v]
         must = VARIANTS[v][3]
+        line, why = D.SHOWN.get(v, ('', []))
         if any(b.startswith('NOT RUN') for b in bad):
             ok, word = False, 'NOT RUN (a step broke; never counted as red)'
             notrun += 1
+        elif why:   # red whatever else it shows: a switch-off red for its own words too
+            ok, word = False, 'RED: the routing from the files was not shown in use at the push'
+            bad = why + bad
         elif must is None:
             ok, word = not bad, 'GREEN' if not bad else 'RED (wanted green)'
         else:
@@ -428,6 +451,7 @@ def main():
             word = 'RED, as it must be' if ok else 'NOT RED FOR "%s" (the switch-off proves nothing)' % must
         wrong += not ok
         print('\n%s  %s: %s' % ('ok  ' if ok else 'FAIL', v, word))
+        if line: print('   ' + line)
         for b in bad[:12]: print('   -', b)
     ran = sum(1 for v in results if not any(b.startswith('NOT RUN') for b in results[v]))
     print('\n%d of %d variants run, %d wrong' % (ran, len(VARIANTS), wrong))
