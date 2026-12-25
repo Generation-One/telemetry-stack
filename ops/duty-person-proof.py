@@ -36,12 +36,12 @@ The read-back script (ops/duty-person-readback.sh) is run against person-on (mus
 The watcher variants need no Docker. For the others, on a host whose Docker is rootless (build1), start the script inside
 Docker's network namespace: it reaches containers by their addresses.
 
-As in held-order-email-proof.py, whose helpers do it: no line is pushed until Grafana's log says it applied the routing
-from the files. Every variant that pushes, and the others run with them in a batch, prints that time and is RED where it
-is not shown. What the made-up probes do is there from the start: its ring or chat message can only arrive once that
-routing is in use. switch-on, way-back and the variants without a Grafana push nothing and do not wait. There is no mail
-catcher here, so nothing is said about mail. Each variant's Grafana log and what the stand-ins received are written to
-the --save folder. The switch-off that proves the check itself is off-routing-wait, in that script.
+As in held-order-email-proof.py, whose helpers do it: no line is pushed, no made-up service is brought down and
+Prometheus is not stopped until Grafana's log says it applied the routing from the files. Every variant that pushes,
+and the others run with them in a batch, prints that time and is RED where it is not shown. way-back and the variants
+without a Grafana push nothing and do not wait. There is no mail catcher here, so nothing is said about mail. Each
+variant's Grafana log and what the stand-ins received are written to the --save folder. The switch-off that proves the
+check itself is off-routing-wait, in that script.
 
 usage: duty-person-proof.py [--only v1,v2] [--batch N] [--keep] [--save DIR]
 Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
@@ -416,11 +416,6 @@ def prepare(v, work, settings, files_of, shortened=True, hours=None):
             for old in ('for: 3m', 'for: 5m', 'for: 15m'):
                 text = text.replace(old, 'for: 0s')
             H.write(os.path.join(work, p), text)
-    if mode == 'blind-gone':
-        source = work + '/grafana/provisioning/datasources/all.yaml'
-        with open(source) as f:
-            text = f.read()
-        H.write(source, H.cut(text, 'http://prometheus:9090', 'http://prometheus-gone:9090'))
     secrets = work + '/grafana/provisioning/secrets'
     H.write(secrets + '/local-live-alerts-webhook-url', 'http://chat:8080/cgi-bin/alert')
     next_value = NUMBER_VALUE if settings == 'number' else NEXT_VALUE
@@ -834,7 +829,7 @@ def run_batch(batch, base, net, results):
     down, which, _wanted = SCENARIOS[scenario]
     H.clean(net)
     H.d('network', 'create', '--internal', net)
-    loki = start_shared(base, net, down, lost=scenario in ('blind-lost', 'blind-closed'))
+    loki = start_shared(base, net, set())
     works, kept = {}, set()
     try:
         for v in batch:
@@ -849,6 +844,10 @@ def run_batch(batch, base, net, results):
         since = routed_all(batch, up)
         entries = lines(which)
         sent = time.time()
+        if scenario == 'blind-gone':
+            H.d('stop', TAG + '-prometheus')
+        elif down or scenario in ('blind-lost', 'blind-closed'):
+            set_probes(base, down, lost=scenario in ('blind-lost', 'blind-closed'))
         push(loki, entries)
         print('batch', batch, ': up %s, %d lines pushed, waiting 210 s' % ([v for v in batch if up[v]], len(entries)))
         time.sleep(210)
@@ -870,7 +869,7 @@ def timed(batch, base, net, results):
     down, which, wanted = SCENARIOS[scenario]
     H.clean(net)
     H.d('network', 'create', '--internal', net)
-    loki = start_shared(base, net, down)
+    loki = start_shared(base, net, set())
     works, kept, started = {}, set(), time.time()
     try:
         for v in batch:
@@ -886,6 +885,7 @@ def timed(batch, base, net, results):
             first = first or time.time()
         since = routed_all(batch, up)
         sent = time.time()
+        set_probes(base, down)
         push(loki, lines(which))
         ready = time.time()
         # timing: nothing can be 15 minutes old before the first Grafana has been up that long (first look at 14), and a rule cut
@@ -977,7 +977,7 @@ def phases(v, base, net, results):
     H.clean(net)
     H.d('network', 'create', '--internal', net)
     mode = VARIANTS[v][3]
-    start_shared(base, net, {'eat-me'})
+    start_shared(base, net, set())
     work = os.path.join(base, v)
     os.makedirs(work, exist_ok=True)
     os.chmod(work, 0o755)
@@ -1013,6 +1013,9 @@ def phases(v, base, net, results):
     try:
         if mode == 'switch':
             make('off', 'new')
+            if not routed(v):
+                raise AssertionError('grafana routing from files not shown (off, new): %s' % said(container)[-600:])
+            set_probes(base, {'eat-me'})
             time.sleep(150)
             if contact_types(v, net) != ['webhook']: bad.append('not set up: the entries are %s' % contact_types(v, net))
             if not heard(chat(work), NA, EAT): bad.append('not set up: our chat did not hear of it')

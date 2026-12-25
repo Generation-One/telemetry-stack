@@ -302,7 +302,7 @@ def judge(v, work, net, up, since=None):
 def run_batch(batch, base, net, results):
     H.clean(net)
     H.d('network', 'create', '--internal', net)
-    loki = D.start_shared(base, net, {'fleet-says'})
+    loki = D.start_shared(base, net, set())
     works, kept = {}, set()
     try:
         for v in batch:
@@ -316,6 +316,7 @@ def run_batch(batch, base, net, results):
             start_grafana(v, works[v], net, text, hosts)
         up = {v: D.wait_up(v, net) for v in batch}
         since = D.routed_all(batch, up)
+        D.set_probes(base, {'fleet-says'})
         sent = H.push(loki, list(CASES), cases=CASES, ids=IDS)
         print('batch', batch, ': up %s, lines pushed, waiting 200 s' % [v for v in batch if up[v]])
         time.sleep(200)
