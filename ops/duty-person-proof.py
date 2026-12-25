@@ -875,6 +875,7 @@ def timed(batch, base, net, results):
         for v in batch:
             NOT_RUN[v] = 'the batch took %d s to start, too long for these timings' % (ready - started)
             results[v] = ([], [])
+            keep_run(v, works[v])
         return
     def wait_until(when):
         while when > time.time():
