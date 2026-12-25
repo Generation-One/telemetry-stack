@@ -379,7 +379,7 @@ Grafana keeps a provisioned rule and contact point after their file is gone. Put
 
 ### Proof
 
-`python3 ops/courier-alert-email-proof.py` (same needs as the held-order proof; about 35 minutes) starts throwaway Grafana 12.3.0, Loki, a mail catcher and a chat receiver with no route out, pushes made-up lines and prints who got what. It also shows the person being reached another way after only the contact point changed.
+`python3 ops/courier-alert-email-proof.py` (same needs as the held-order proof; about 40 minutes) starts throwaway Grafana 12.3.0, Loki, a mail catcher and a chat receiver with no route out, pushes made-up lines and prints who got what. Like that one, it pushes nothing until Grafana uses the routing from the files, is red for a run where that is not shown, and keeps each run's log, mails and chat messages in the folder it prints. It also shows the person being reached another way after only the contact point changed.
 
 ## Watching the watcher
 
