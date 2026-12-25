@@ -353,9 +353,15 @@ def wait_up(v, net, seconds=600):
         time.sleep(3)
     return False
 
+# Every made-up line is stamped this many seconds in the past, on top of its age. Grafana counts lines only up to the
+# second a rule run was SCHEDULED, though the run starts some seconds later (about 6 to 9). One request can land in
+# between: fresh stamps are then left out of that run while older lines are counted, and the ones left out wait for the
+# message group's 5 minute step, longer than this proof waits. Stamped back, a run sees all of the request or none.
+BACK = 30
+
 def push(loki, names, ages=None, cases=CASES, ids=IDS):
-    """Oldest first, so Loki accepts the older lines; ONE request, so no rule run sees half of them (a late one would
-    wait for the policy's 5 minute group interval)."""
+    """Oldest first, so Loki accepts the older lines; ONE request, every line at least BACK seconds old, so no rule run
+    sees half of them (a late one would wait for the policy's 5 minute group interval)."""
     now = time.time_ns()
     resources = []
     attr = lambda k, val: {'key': k, 'value': {'stringValue': val}}
@@ -364,7 +370,7 @@ def push(loki, names, ages=None, cases=CASES, ids=IDS):
         seconds = ages[name] if ages else age * 60
         svc = 'merchant-coop' if code == '7306' else 'dsp'
         for copy in range(2 if name in TWICE else 1):
-            ts = str(now - seconds * 10**9 - (2 - copy) * 10**9)
+            ts = str(now - (BACK + seconds) * 10**9 - (2 - copy) * 10**9)
             res = [attr('service.name', svc), attr('deployment.environment.name', env), attr('service.namespace', 'external')]
             if tenant: res.append(attr('service.tenant.name', tenant))
             line = text(ids[name])
@@ -607,7 +613,8 @@ def main():
                     results[v] = ([] if v in alive else ['grafana did not start'], [])
             else:
                 if mode == 'lost':
-                    # 150 s short of the 90 minute window: mailed at once, gone from the window two evaluations later.
+                    # 120 s short of the 90 minute window (BACK included): mailed at once, out of the window about two minutes
+                    # later, long before Loki is stopped.
                     sent = push(loki, ['live-held'], ages={'live-held': 90 * 60 - 150})
                     print('batch', batch, ': one held line pushed, waiting 420 s, then stopping Loki for 360 s')
                     time.sleep(420)
