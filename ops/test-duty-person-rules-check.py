@@ -196,12 +196,25 @@ class MorningCheckTests(unittest.TestCase):
         code, out = run_main(self.mod, make_fake_docker(self.rules_text))
         self.assertEqual(code, 0, out)
         self.assertIn('PASS', out)
+        self.assertIn('10 person rules checked', out)
         self.assertIn('delivery phone', out)
         self.assertIn('delivery chat', out)
         self.assertIn('coop signedRecord', out)
         self.assertIn('not checked here', out)
         self.assertIn('journalctl -t watch-observability', out)
         self.assertNotIn('watcher (osrm-mt-1)              ok', out)
+
+    def test_nine_person_rules_fails_needs_ten(self):
+        marker = '      - uid: local-person-money-stripe-refused\n'
+        self.assertIn(marker, self.rules_text)
+        before, after = self.rules_text.split(marker, 1)
+        next_rule = after.index('\n      - uid: ')
+        nine_rules_text = before + after[next_rule + 1:]
+        self.assertEqual(len(self.mod.rules(nine_rules_text)), 9)
+        code, out = run_main(self.mod, make_fake_docker(nine_rules_text))
+        self.assertEqual(code, 1, out)
+        self.assertIn('9 person rules found, 10 wanted', out)
+        self.assertNotIn('\nPASS\n', '\n' + out)
 
     # --- Check 1: failed delivery to phone or chat ---
     def test_check1_failed_phone_delivery_fails_and_names_phone_only(self):
@@ -505,6 +518,12 @@ class MorningCheckTests(unittest.TestCase):
 # Switch-off proofs: remove one check at a time and prove its named test fails with AssertionError.
 SWITCH_OFFS = [
     (
+        'off-ten-rules-count',
+        "TEN = 10\n",
+        "TEN = 9\n",
+        'test_nine_person_rules_fails_needs_ten',
+    ),
+    (
         'off-check1-delivery',
         "        dcounts = delivery_errors(log_text or '')\n",
         "        dcounts = {'phone': 0, 'chat': 0, 'unknown': 0}\n",
@@ -601,9 +620,12 @@ def run_switch_offs():
                 timeout=30,
             )
             combined = proc.stdout + proc.stderr
-            first_err = next((ln for ln in combined.splitlines() if ln.startswith('AssertionError:')), '')
-            if proc.returncode != 0 and first_err.startswith('AssertionError:'):
-                print('RED (proven) %-30s -> %s (%s)' % (name, test_name, first_err[:120]))
+            has_fail = '\nFAIL: ' in ('\n' + combined)
+            has_error = '\nERROR: ' in ('\n' + combined)
+            has_failed_only = bool(re.search(r'(?m)^FAILED \(failures=\d+\)$', combined))
+            err_lines = [ln for ln in combined.splitlines() if ln.startswith('AssertionError:')]
+            if proc.returncode == 1 and has_fail and not has_error and has_failed_only and err_lines:
+                print('RED (proven) %-30s -> %s (%s)' % (name, test_name, err_lines[0][:120]))
             else:
                 print('NOT PROVEN   %-30s -> rc=%d %s' % (name, proc.returncode, combined[-300:]))
                 failed.append(name)

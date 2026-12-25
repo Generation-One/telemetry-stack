@@ -111,8 +111,8 @@ PROBES = {
 
 # which ring: words in the message's title
 TITLES = {'down': 'ordering or delivery is down', 'unhealthy': 'orders cannot be taken or delivered', 'blind': 'cannot see whether ordering works',
-          'paid': 'a paid order is not getting through', 'stripe': 'Stripe is not answering us', 'record': 'the app is refusing every card',
-          'prices': 'delivery orders have stopped', 'signup': 'cannot sign up today', 'test': 'TEST: nothing is wrong'}
+          'paid': 'a paid order is not getting through', 'stripe': 'Stripe is not answering us', 'stripe-refused': 'Stripe is refusing new payments',
+          'record': 'the app is refusing every card', 'prices': 'delivery orders have stopped', 'signup': 'cannot sign up today', 'test': 'TEST: nothing is wrong'}
 
 def order(n): return '00000000-0000-4000-8000-%012d' % (122900 + n)
 def day(back=0): return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=back)).strftime('%Y-%m-%d')
@@ -277,7 +277,7 @@ def off_next_guard(f):
     f[COMPOSE] = H.cut_block(f[COMPOSE], "        elif printf '%s' \"$$next\"", '        fi\n        export DUTY_PERSON_NEXT')
 def off_readback_query(f):
     broken_query(f); cut(f, READBACK, 'python3 ops/duty-person-rules-check.py --log-hours 0 ||', 'true ||')
-def off_morning_count(f): cut(f, CHECK, 'NINE = 9\n', 'NINE = 0\n')
+def off_morning_count(f): cut(f, CHECK, 'TEN = 10\n', 'TEN = 0\n')
 def off_mount(f): f[COMPOSE] = H.cut_block(f[COMPOSE], '      - type: bind\n        source: ${DUTY_PERSON_CONTACTS', '      # Eat Me\'s opening hours')
 def off_not_set(f):
     cut(f, COMPOSE, 'export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"',
@@ -588,7 +588,7 @@ def chat_titles():
 
 TWINS = {'local-chat-check-money-order': 'local-person-money-order', 'local-chat-check-prices': 'local-person-prices-stopped',
          'local-chat-check-sms-cap': 'local-person-sms-cap', 'local-chat-stripe-catchup': 'local-person-money-stripe',
-         'local-chat-signed-record': 'local-person-money-coop-record'}
+         'local-chat-stripe-refused': 'local-person-money-stripe-refused', 'local-chat-signed-record': 'local-person-money-coop-record'}
 
 def queries():
     """{rule uid: its Loki query}, as written."""

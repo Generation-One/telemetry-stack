@@ -401,6 +401,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | The **day's cap on sign-up texts** (7532, only "daily hard cap reached") | while open; if closed, at opening on the same UTC day | at once | once |
 | **A paid order not getting through** (7408, 7603, 7604): one ring for all of them | **any hour** | at once | every 4 hours while a line is under an hour old |
 | **Stripe** does not answer or refuses our key (5 failures in 20 minutes) | while open | at the 5th | every 2 hours |
+| **Stripe** refuses new payments (2 unhandled ExecuteIntent errors in 30 minutes; real timeouts count) | while open | at the 2nd | every 2 hours |
 | The co-op's **signed record** is not valid, so the app refuses every card (the line in both the first and last 5 minutes of 15) | while open | 10 to 15 minutes | every 2 hours |
 | The move-day **test address** | any hour | 3 minutes | every 2 hours |
 
@@ -408,7 +409,7 @@ Everything else is for the chat alone. Test servers and the demo fleet ring nobo
 
 - The rules are in `local-person-alerts.yaml`. Each names its own receiver (no line in the notification policy). **A new restaurant, fleet or service does not ring until it is added there** (and in `prometheus.yml`, job `local-person-health`).
 - **A rule whose query fails is quiet, and still says it is healthy.** So each ringing log query has a twin for the chat that sends `DatasourceError` when it cannot be run, and the read-back runs every query against the log store.
-- The two Stripe and signed-record alerts also reach the chat ("Stripe catch-up is failing", "The co-op signed record is being left out"): no Critical alert covered those lines.
+- The three Stripe and signed-record alerts also reach the chat ("Stripe catch-up is failing", "Stripe is refusing new payments" from the 1st error, "The co-op signed record is being left out"): no Critical alert covered those lines.
 - An iPhone needs "Critical Alerts" switched on in the Pushover app for a ring to get through silent and Focus.
 - **Before planned work** set a silence in Grafana (label `box`, or the rule's name), or it rings.
 
@@ -474,7 +475,7 @@ It prints the week: **read it back** to the person who gave it. **Never edit the
 
 - **Live lines that never reach the log store.** On 21 Dec no live line from the network centre or the co-op arrived there (most likely no collector on their server): until the moved servers ship logs, the rules for 7408, Stripe, the signed record and the sign-up cap see nothing. The move's checklist has to show a line from each.
 - **Logs that stop arriving** later: every log rule then says nothing.
-- **A Stripe account that can list events but not take payments.**
+- **Stripe refusing only the card step on the phone, or hanging on new payments while still answering event catch-up when every customer leaves within 4 minutes** (a refusal or timeout during ExecuteIntent alerts chat from the 1st error and rings the phone at 2 in 30 minutes).
 - **The alert server and the watcher's server both down.**
 - **An alert server that answers but cannot send** (its way out, its names or Grafana's sending broken): the watcher only asks whether it answers.
 - **The way to the person broken** (a wrong or withdrawn key, Pushover down, the phone off or the app signed out): only in Grafana's log and the watcher's journal. See one arrive again now and then.
@@ -490,7 +491,7 @@ cd /opt/telemetry-stack && sudo python3 ops/duty-person-rules-check.py
 ```
 
 It ends `PASS`, or `RED` naming what failed:
-- any person rule whose query fails, sees nothing, logged an evaluation error in Grafana in the last 24 hours, fewer than nine person rules, or a rules file Grafana has not loaded;
+- any person rule whose query fails, sees nothing, logged an evaluation error in Grafana in the last 24 hours, fewer than ten person rules, or a rules file Grafana has not loaded;
 - any failed delivery of a message to the phone (Pushover / `local-duty-person-ring`) or to the chat (`local-platform-lead` webhook) in Grafana's last 24 hours of logs, naming which channel failed;
 - any service a person alert reads the log of that sent zero `deployment_environment_name="prod"` lines to Loki within its expected window (`global-noc` 26h for daily `BooksCheckTask`, `merchant-coop` 2h for hourly `OrderStatisticsCalculationService`, Eat Me's Hub `merchant` with `service_tenant_name="eatme"` 2h for hourly `DspCoopFleetSyncTask`, and `dsp` with `service_tenant_name="localcoop"` 2h for 30-minute `DspCoopCustomerSyncTask`);
 - the live co-op's public `GET https://merchant-mt.generation.one/api/discovery` fetched from inside the Grafana container (checking both outbound HTTPS/DNS and that `signedRecord` is present, signed, and unexpired).

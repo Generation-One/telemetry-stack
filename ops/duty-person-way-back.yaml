@@ -13,6 +13,8 @@ deleteRules:
   - orgId: 1
     uid: local-person-money-stripe
   - orgId: 1
+    uid: local-person-money-stripe-refused
+  - orgId: 1
     uid: local-person-money-coop-record
   - orgId: 1
     uid: local-person-prices-stopped
@@ -24,6 +26,8 @@ deleteRules:
     uid: local-person-test-address
   - orgId: 1
     uid: local-chat-stripe-catchup
+  - orgId: 1
+    uid: local-chat-stripe-refused
   - orgId: 1
     uid: local-chat-signed-record
   - orgId: 1

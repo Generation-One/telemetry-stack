@@ -24,6 +24,7 @@ import unittest
 RULES_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', 'grafana', 'provisioning', 'alerting', 'local-person-alerts.yaml'
 )
+WAYBACK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'duty-person-way-back.yaml')
 
 PHONE_UID = 'local-person-money-stripe-refused'
 CHAT_UID = 'local-chat-stripe-refused'
@@ -444,61 +445,298 @@ class StripeRefusedRuleProofTests(unittest.TestCase):
         self.assertFalse(rule_fires(self.chat, recs))
         self.assertFalse(rule_fires(self.phone, recs))
 
+    def test_way_back_covers_all_person_file_rules_and_removed_receivers(self):
+        wayback_path = os.environ.get('WAYBACK_UNDER_TEST', WAYBACK_PATH)
+        with open(wayback_path, 'r', encoding='utf-8') as fh:
+            wayback_text = fh.read()
+        self.assertIn('deleteRules:', wayback_text, 'way-back file missing deleteRules')
+        self.assertIn('deleteContactPoints:', wayback_text, 'way-back file missing deleteContactPoints')
+        self.assertLess(
+            wayback_text.index('deleteRules:'),
+            wayback_text.index('deleteContactPoints:'),
+            'deleteRules must appear before deleteContactPoints in way-back file',
+        )
 
+        rules_section = wayback_text.split('deleteRules:', 1)[1].split('deleteContactPoints:', 1)[0]
+        cp_section = wayback_text.split('deleteContactPoints:', 1)[1]
+        deleted_rule_uids = set(re.findall(r'(?m)^    uid:\s*(\S+)\s*$', rules_section))
+        deleted_cp_uids = set(re.findall(r'(?m)^    uid:\s*(\S+)\s*$', cp_section))
+        self.assertTrue(deleted_cp_uids, 'way-back file lists no deleted contact points')
+
+        # Map deleted contact point UIDs to receiver names defined in local-person-alerts.yaml.
+        removed_receivers = set(deleted_cp_uids)
+        if '\ncontactPoints:' in self.yaml_text:
+            cp_yaml = self.yaml_text.split('\ncontactPoints:', 1)[1]
+            for cp_block in re.split(r'(?m)^  - orgId:', cp_yaml)[1:]:
+                name_m = re.search(r'(?m)^    name:\s*(\S+)\s*$', cp_block)
+                uids = set(re.findall(r'(?m)^      - uid:\s*(\S+)\s*$', cp_block))
+                if name_m and (uids & deleted_cp_uids):
+                    removed_receivers.add(name_m.group(1))
+
+        all_rule_uids = set()
+        receiver_rule_uids = set()
+        rules_part = self.yaml_text.split('\ncontactPoints:', 1)[0]
+        for block in re.split(r'(?m)^      - uid:\s*', rules_part)[1:]:
+            uid = block.split('\n', 1)[0].strip()
+            all_rule_uids.add(uid)
+            recv_m = re.search(r'(?m)^          receiver:\s*(\S+)\s*$', block)
+            if recv_m and recv_m.group(1) in removed_receivers:
+                receiver_rule_uids.add(uid)
+
+        self.assertTrue(receiver_rule_uids, 'no rules found referencing removed contact points')
+        missing_for_removed_receivers = sorted(receiver_rule_uids - deleted_rule_uids)
+        self.assertEqual(
+            missing_for_removed_receivers,
+            [],
+            'rules referencing removed contact points missing from way-back deleteRules: %s' % missing_for_removed_receivers,
+        )
+        missing_all = sorted(all_rule_uids - deleted_rule_uids)
+        self.assertEqual(
+            missing_all,
+            [],
+            'rules in local-person-alerts.yaml missing from way-back deleteRules: %s' % missing_all,
+        )
+
+    def test_switch_off_judge_rejects_crashes_and_timeouts(self):
+        fail_out = (
+            '======================================================================\n'
+            'FAIL: test_x (__main__.T.test_x)\n'
+            '----------------------------------------------------------------------\n'
+            'Traceback (most recent call last):\n'
+            '  File "x.py", line 1, in test_x\n'
+            '    self.assertTrue(False)\n'
+            'AssertionError: False is not true\n\n'
+            '----------------------------------------------------------------------\n'
+            'Ran 1 test in 0.001s\n\n'
+            'FAILED (failures=1)\n'
+        )
+        multiline_fail_out = (
+            '======================================================================\n'
+            'FAIL: test_list (__main__.T.test_list)\n'
+            '----------------------------------------------------------------------\n'
+            'Traceback (most recent call last):\n'
+            '  File "x.py", line 2, in test_list\n'
+            '    self.assertEqual([], ["eat-me-closed"])\n'
+            "AssertionError: Lists differ: [] != ['eat-me-closed']\n\n"
+            'First extra element 0:\n'
+            "'eat-me-closed'\n\n"
+            '- []\n'
+            "+ ['eat-me-closed']\n\n"
+            '----------------------------------------------------------------------\n'
+            'Ran 1 test in 0.001s\n\n'
+            'FAILED (failures=1)\n'
+        )
+        crash_out = fail_out.replace('FAIL: ', 'ERROR: ').replace('AssertionError:', 'TypeError:').replace('failures=1', 'errors=1')
+        mixed_out = fail_out.replace('FAILED (failures=1)', 'FAILED (failures=1, errors=1)') + '\nERROR: test_y\n'
+        self.assertTrue(_is_assertion_failure_only(fail_out, 1)[0])
+        self.assertTrue(_is_assertion_failure_only(multiline_fail_out, 1)[0])
+        self.assertFalse(_is_assertion_failure_only(crash_out, 1)[0])
+        self.assertFalse(_is_assertion_failure_only(mixed_out, 1)[0])
+        self.assertFalse(_is_assertion_failure_only(fail_out, 124)[0])
+        self.assertFalse(_is_assertion_failure_only(fail_out, 137)[0])
+        self.assertFalse(_is_assertion_failure_only(fail_out, 143)[0])
+
+
+def _replace_in_rule(yaml_text, uid, old, new):
+    """Replace exactly one occurrence of `old` inside the single rule block for `uid`."""
+    marker = '      - uid: %s\n' % uid
+    if marker not in yaml_text:
+        raise ValueError('rule %s not found' % uid)
+    start = yaml_text.index(marker)
+    after = yaml_text[start + len(marker):]
+    end_rel = len(after)
+    for stop in ('\n      - uid: ', '\n  - orgId: ', '\ncontactPoints:'):
+        idx = after.find(stop)
+        if idx != -1 and idx < end_rel:
+            end_rel = idx
+    block = yaml_text[start:start + len(marker) + end_rel]
+    if block.count(old) != 1:
+        raise ValueError('expected 1 match in %s, got %d' % (uid, block.count(old)))
+    return yaml_text[:start] + block.replace(old, new, 1) + yaml_text[start + len(marker) + end_rel:]
+
+
+def _replace_exact(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError('expected 1 match, got %d' % text.count(old))
+    return text.replace(old, new, 1)
+
+
+def _replace_all(text, old, new):
+    if old not in text:
+        raise ValueError('snippet not found')
+    return text.replace(old, new)
+
+
+def _is_assertion_failure_only(combined, returncode):
+    """True only when unittest exited 1 strictly via AssertionError comparison failure(s), never a crash."""
+    if returncode != 1:
+        return False, []
+    padded = '\n' + combined
+    if '\nERROR: ' in padded or '\nFAIL: ' not in padded:
+        return False, []
+    if not re.search(r'(?m)^FAILED \(failures=\d+\)$', combined):
+        return False, []
+    # Every failure block must end with an AssertionError line (no TypeError/KeyError/SyntaxError/etc.).
+    blocks = re.split(r'(?m)^={70}\n', combined)[1:]
+    if not blocks:
+        return False, []
+    preview_lines = []
+    for blk in blocks:
+        if not blk.startswith('FAIL: '):
+            return False, []
+        sep = '\n' + ('-' * 70) + '\n'
+        parts = blk.split(sep)
+        if len(parts) < 2:
+            return False, []
+        header = parts[0].splitlines()[0].strip()
+        trace_lines = [ln for ln in parts[1].splitlines() if ln.strip()]
+        if not trace_lines or not trace_lines[0].startswith('Traceback '):
+            return False, []
+        err_line = next((ln for ln in trace_lines[1:] if not ln.startswith(' ')), '')
+        if not err_line.startswith('AssertionError:'):
+            return False, []
+        if not preview_lines:
+            preview_lines = [header, err_line]
+            for ln in trace_lines:
+                if ln.strip().startswith('self.assert'):
+                    preview_lines.insert(1, ln.strip())
+                    break
+    return True, preview_lines[:3]
+
+
+# (name, target_kind ('rules'|'wayback'), mutator(text) -> text, test_name)
 SWITCH_OFFS = [
     (
         'off-dev-filter',
-        '| deployment_environment_name!="dev" | exception_stacktrace =~ `(?s).*StripePaymentProvider\\.ExecuteIntent.*`',
-        '| exception_stacktrace =~ `(?s).*StripePaymentProvider\\.ExecuteIntent.*`',
+        'rules',
+        lambda t: _replace_all(
+            t,
+            '| deployment_environment_name!="dev" | exception_stacktrace =~ `(?s).*StripePaymentProvider\\.ExecuteIntent.*`',
+            '| exception_stacktrace =~ `(?s).*StripePaymentProvider\\.ExecuteIntent.*`',
+        ),
         'test_dev_lines_ring_neither',
     ),
     (
         'off-execute-intent-filter',
-        '| exception_stacktrace =~ `(?s).*StripePaymentProvider\\.ExecuteIntent.*` ',
-        '',
+        'rules',
+        lambda t: _replace_all(
+            t,
+            '| exception_stacktrace =~ `(?s).*StripePaymentProvider\\.ExecuteIntent.*` ',
+            '',
+        ),
         'test_other_exception_rings_neither',
     ),
     (
         'off-cancel-filter',
-        '| exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` | exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` ',
-        '',
+        'rules',
+        lambda t: _replace_all(
+            t,
+            '| exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` | exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` ',
+            '',
+        ),
         'test_cancelled_requests_ring_neither',
     ),
     (
-        'off-timeout-exception',
-        ' or exception_stacktrace =~ `(?s).*TimeoutException.*`',
-        '',
+        'off-timeout-phone-ex-type',
+        'rules',
+        lambda t: _replace_in_rule(
+            t,
+            PHONE_UID,
+            'exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*`',
+            'exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*`',
+        ),
         'test_real_timeout_two_lines_in_30m_ring_both',
     ),
     (
+        'off-timeout-phone-ex-stack',
+        'rules',
+        lambda t: _replace_in_rule(
+            t,
+            PHONE_UID,
+            'exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*`',
+            'exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*`',
+        ),
+        'test_real_timeout_two_lines_in_30m_ring_both',
+    ),
+    (
+        'off-timeout-chat-ex-type',
+        'rules',
+        lambda t: _replace_in_rule(
+            t,
+            CHAT_UID,
+            'exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*`',
+            'exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*`',
+        ),
+        'test_real_timeout_one_line_rings_chat_only_not_phone',
+    ),
+    (
+        'off-timeout-chat-ex-stack',
+        'rules',
+        lambda t: _replace_in_rule(
+            t,
+            CHAT_UID,
+            'exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*`',
+            'exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*`',
+        ),
+        'test_real_timeout_one_line_rings_chat_only_not_phone',
+    ),
+    (
         'off-phone-threshold',
-        '          - refId: C\n            datasourceUid: __expr__\n            model: { refId: C, type: threshold, expression: B, conditions: [ { evaluator: { type: gt, params: [1] } } ] }\n',
-        '          - refId: C\n            datasourceUid: __expr__\n            model: { refId: C, type: threshold, expression: B, conditions: [ { evaluator: { type: gt, params: [0] } } ] }\n',
+        'rules',
+        lambda t: _replace_in_rule(
+            t,
+            PHONE_UID,
+            'model: { refId: C, type: threshold, expression: B, conditions: [ { evaluator: { type: gt, params: [1] } } ] }',
+            'model: { refId: C, type: threshold, expression: B, conditions: [ { evaluator: { type: gt, params: [0] } } ] }',
+        ),
         'test_one_prod_line_rings_chat_only_not_phone',
     ),
     (
         'off-phone-mute',
-        '          repeat_interval: 2h\n          mute_time_intervals: [eat-me-closed]\n        isPaused: false\n\n      # The co-op',
-        '          repeat_interval: 2h\n        isPaused: false\n\n      # The co-op',
+        'rules',
+        lambda t: _replace_in_rule(
+            t,
+            PHONE_UID,
+            '          repeat_interval: 2h\n          mute_time_intervals: [eat-me-closed]\n',
+            '          repeat_interval: 2h\n',
+        ),
         'test_rule_metadata_matches_penny_ruling',
+    ),
+    (
+        'off-wayback-person-stripe-refused',
+        'wayback',
+        lambda t: _replace_exact(t, '  - orgId: 1\n    uid: local-person-money-stripe-refused\n', ''),
+        'test_way_back_covers_all_person_file_rules_and_removed_receivers',
+    ),
+    (
+        'off-wayback-chat-stripe-refused',
+        'wayback',
+        lambda t: _replace_exact(t, '  - orgId: 1\n    uid: local-chat-stripe-refused\n', ''),
+        'test_way_back_covers_all_person_file_rules_and_removed_receivers',
     ),
 ]
 
 
 def run_switch_offs():
     with open(RULES_PATH, 'r', encoding='utf-8') as fh:
-        original = fh.read()
+        original_rules = fh.read()
+    with open(WAYBACK_PATH, 'r', encoding='utf-8') as fh:
+        original_wayback = fh.read()
     failed = []
     with tempfile.TemporaryDirectory() as tmp:
-        for name, old, new, test_name in SWITCH_OFFS:
-            if old not in original:
-                print('NOT RUN %s: snippet not found' % name)
+        for name, target_kind, mutator, test_name in SWITCH_OFFS:
+            base_text = original_rules if target_kind == 'rules' else original_wayback
+            try:
+                mutated = mutator(base_text)
+            except ValueError as exc:
+                print('NOT RUN      %-34s -> %s' % (name, exc))
                 failed.append(name)
                 continue
             mutant_path = os.path.join(tmp, name + '.yaml')
             with open(mutant_path, 'w', encoding='utf-8') as fh:
-                fh.write(original.replace(old, new))
-            env = dict(os.environ, RULES_UNDER_TEST=mutant_path)
+                fh.write(mutated)
+            env_key = 'RULES_UNDER_TEST' if target_kind == 'rules' else 'WAYBACK_UNDER_TEST'
+            env = dict(os.environ, **{env_key: mutant_path})
             proc = subprocess.run(
                 [sys.executable, __file__, 'StripeRefusedRuleProofTests.' + test_name],
                 capture_output=True,
@@ -507,11 +745,13 @@ def run_switch_offs():
                 timeout=30,
             )
             combined = proc.stdout + proc.stderr
-            first_err = next((ln for ln in combined.splitlines() if ln.startswith('AssertionError:')), '')
-            if proc.returncode == 1 and first_err.startswith('AssertionError:'):
-                print('RED (proven) %-28s -> %s (%s)' % (name, test_name, first_err[:120]))
+            ok, preview = _is_assertion_failure_only(combined, proc.returncode)
+            if ok:
+                print('RED (proven) %-34s -> %s' % (name, test_name))
+                for ln in preview:
+                    print('             | %s' % ln[:140])
             else:
-                print('NOT PROVEN   %-28s -> rc=%d %s' % (name, proc.returncode, combined[-300:]))
+                print('NOT PROVEN   %-34s -> rc=%d %s' % (name, proc.returncode, combined[-300:]))
                 failed.append(name)
     if failed:
         print('SWITCH-OFF FAIL:', failed)
