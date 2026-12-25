@@ -36,7 +36,14 @@ The read-back script (ops/duty-person-readback.sh) is run against person-on (mus
 The watcher variants need no Docker. For the others, on a host whose Docker is rootless (build1), start the script inside
 Docker's network namespace: it reaches containers by their addresses.
 
-usage: duty-person-proof.py [--only v1,v2] [--batch N] [--keep]
+As in held-order-email-proof.py, whose helpers do it: no line is pushed until Grafana's log says it applied the routing
+from the files. Every variant that pushes, and the others run with them in a batch, prints that time and is RED where it
+is not shown. What the made-up probes do is there from the start: its ring or chat message can only arrive once that
+routing is in use. switch-on, way-back and the variants without a Grafana push nothing and do not wait. There is no mail
+catcher here, so nothing is said about mail. Each variant's Grafana log and what the stand-ins received are written to
+the --save folder. The switch-off that proves the check itself is off-routing-wait, in that script.
+
+usage: duty-person-proof.py [--only v1,v2] [--batch N] [--keep] [--save DIR]
 Exit 0 only when every variant was run and behaved as wanted. A variant that was not run is listed as NOT RUN.
 """
 import argparse, datetime, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time, zoneinfo
@@ -68,6 +75,8 @@ HOURS_LINE = 'DUTY_PERSON_HOURS=./grafana/duty-person/opening-hours.server.yaml\
 USER_VALUE, SENDER_VALUE, NEXT_VALUE = 'FAKE-USER-VALUE', 'FAKE-SENDER-VALUE', "FAKE-NEXT call whoever looks after the servers"
 NUMBER_VALUE = 'FAKE-NEXT call +356 0000 1234'   # must be refused
 NOT_RUN = {}   # variant -> why its result says nothing either way: a slow or starved box is never red
+SHOWN = {}     # variant -> (what shows the routing from the files was in use, failures)
+KEPT = ['']    # the --save folder, or a new temporary one; keep_run() writes nothing while it is empty
 
 NA, UN = 'Local service not answering', 'Local service reports Unhealthy'
 TNA, TUN = 'Local test box (dev1) service not answering', 'Local test box (dev1) service reports Unhealthy'
@@ -615,6 +624,29 @@ def wait_up(v, net, seconds=600):
         starved(v)
     return False
 
+def routed(v):
+    """When this variant's Grafana applied the routing from the files, or None. Nothing is pushed before this returns.
+    For a Grafana on an empty database: a restart on data that already holds the same routing writes no such line."""
+    return H.wait_routing(name_of(v, 'grafana'))
+
+def show(v, since, at, event='first line pushed'):
+    """Notes and prints whether the routing from the files was in use at `at`. Not shown is red (main)."""
+    line, why = H.routing_shown(since, at)
+    SHOWN[v] = (line.replace('first line pushed', event), why)
+    print(v + ':', SHOWN[v][0])
+
+def keep_run(v, work, mails=None):
+    """This variant's Grafana log and what the stand-ins received (mails: a way to read them, where there is a mail
+    catcher), written out before its containers go. Never ends the run."""
+    if not KEPT[0]: return
+    top = os.path.join(KEPT[0], v)
+    try:
+        H.write(top + '/grafana.log', H.logs(name_of(v, 'grafana')))
+        if os.path.isdir(work + '/out'): shutil.copytree(work + '/out', top + '/received', dirs_exist_ok=True)
+        if mails: H.write(top + '/mails.json', json.dumps(mails(), indent=1))
+    except (Exception, SystemExit) as e:
+        print('could not keep what %s did: %s' % (v, e))
+
 def start_failure(v):
     starved(v)
     log = said(name_of(v, 'grafana'))
@@ -795,11 +827,16 @@ def run_batch(batch, base, net, results):
         text = prepare(v, works[v], settings, files_of, hours=(180, 300) if scenario in ('closed', 'blind-closed') else None)
         start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
     up = {v: wait_up(v, net) for v in batch}
-    push(loki, lines(which))
-    print('batch', batch, ': up %s, lines pushed, waiting 210 s' % [v for v in batch if up[v]])
+    since = {v: routed(v) for v in batch if up[v]}
+    entries = lines(which)
+    sent = time.time()
+    push(loki, entries)
+    print('batch', batch, ': up %s, %d lines pushed, waiting 210 s' % ([v for v in batch if up[v]], len(entries)))
     time.sleep(210)
     for v in batch:
         results[v] = judge(v, works[v], net, up[v] and H.running(name_of(v, 'grafana')))
+        if v in since: show(v, since[v], sent, 'first line pushed' if entries else 'no lines here, the wait for rings began')
+        keep_run(v, works[v])
 
 def timed(batch, base, net, results):
     """timing and opening: looked at twice. Before: nothing yet. After: rung."""
@@ -820,6 +857,8 @@ def timed(batch, base, net, results):
     for v in batch:
         up[v] = wait_up(v, net)
         first = first or time.time()
+    since = {v: routed(v) for v in batch if up[v]}
+    sent = time.time()
     push(loki, lines(which))
     ready = time.time()
     # timing: nothing can be 15 minutes old before the first Grafana has been up that long (first look at 14), and a rule cut
@@ -844,6 +883,8 @@ def timed(batch, base, net, results):
     print('batch', batch, ': second look in %d s' % max(0, late_at - time.time()))
     wait_until(late_at)
     for v in batch:
+        if v in since: show(v, since[v], sent)
+        keep_run(v, works[v])
         if not up[v] or not H.running(name_of(v, 'grafana')):
             results[v] = ([start_failure(v)], [])
             continue
@@ -872,7 +913,9 @@ def short_blind(batch, base, net, results):
         text = prepare(v, works[v], 'on', 'new', shortened=False)
         start_grafana(v, works[v], net, text, start_stand_ins(v, works[v], net))
     up = {v: wait_up(v, net) for v in batch}
+    since = {v: routed(v) for v in batch if up[v]}
     time.sleep(90)
+    gone = time.time()
     set_probes(base, set(), lost=True)
     print('batch', batch, ': prober gone, waiting 480 s')
     time.sleep(480)
@@ -880,6 +923,8 @@ def short_blind(batch, base, net, results):
     print('batch', batch, ': prober back, waiting 240 s')
     time.sleep(240)
     for v in batch:
+        if v in since: show(v, since[v], gone, 'prober taken away')
+        keep_run(v, works[v])
         if not up[v] or not H.running(name_of(v, 'grafana')):
             results[v] = ([start_failure(v)], [])
             continue
@@ -905,6 +950,7 @@ def phases(v, base, net, results):
     def make(settings, files_of):
         if subprocess.run(H.DOCKER + ['inspect', container], capture_output=True).returncode == 0:
             H.d('stop', '-t', '60', container)   # a clean stop: Grafana saves what it has already sent
+            if KEPT[0]: H.write(os.path.join(KEPT[0], v, 'grafana-before-%s-%s.log' % (settings, files_of)), H.logs(container))
             H.d('rm', container)
         text = prepare(v, work, settings, 'new')
         if files_of == 'back':
@@ -954,6 +1000,7 @@ def phases(v, base, net, results):
             if len([r for r in rule_health(v, net) if r.startswith('Local Critical')]) != 6: bad.append('not 6 Critical rules after the way back')
     except AssertionError as e:
         bad.append(str(e))
+    keep_run(v, work)
     results[v] = (bad, [])
 
 def bad_name(v, base, results):
@@ -1062,6 +1109,7 @@ def install_check(v, base, results):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only'); ap.add_argument('--batch', type=int, default=5); ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--save')
     a = ap.parse_args()
     names = a.only.split(',') if a.only else list(VARIANTS)
     if any(n not in VARIANTS for n in names): raise SystemExit('unknown variant; known: ' + ', '.join(VARIANTS))
@@ -1072,7 +1120,9 @@ def main():
         H.d('info', '--format', '{{.ServerVersion}}')
     base = tempfile.mkdtemp(prefix=TAG + '-'); os.chmod(base, 0o755)
     net, results = TAG + '-net', {}
-    print('repo', REPO, '| work', base)
+    KEPT[0] = a.save or tempfile.mkdtemp(prefix=TAG + '-kept-')
+    os.makedirs(KEPT[0], exist_ok=True)
+    print('repo', REPO, '| work', base, '| Grafana logs and what arrived are kept in', KEPT[0])
 
     def folder(name):
         top = os.path.join(base, name)
@@ -1110,13 +1160,18 @@ def main():
             print('\nNOT RUN  ' + v + (' (%s)' % NOT_RUN[v] if v in NOT_RUN else '')); continue
         bad, table = results[v]
         must = VARIANTS[v][4]
-        if must is None:
+        line, why = SHOWN.get(v, ('', []))
+        if why:   # red whatever else it shows: a switch-off red for its own words too
+            ok, word = False, 'RED: the routing from the files was not shown in use'
+        elif must is None:
             ok, word = not bad, 'GREEN' if not bad else 'RED (wanted green)'
         else:
             ok = any(must in b for b in bad)
             word = 'RED, as it must be' if ok else 'NOT RED FOR "%s" (the switch-off proves nothing)' % must
         wrong += not ok
         print('\n%s  %s: %s' % ('ok  ' if ok else 'FAIL', v, word))
+        if line: print('   ' + line)
+        bad = why + bad
         if must is None or not ok: print('\n'.join(table))
         for b in bad[:12]: print('   -', b)
         if len(bad) > 12: print('   - and %d more' % (len(bad) - 12))
