@@ -154,13 +154,13 @@ groups:
         isPaused: false
 
       # ---- money B: rings while Eat Me is open (at opening if still there) --------------------------------------------
-      # Stripe does not answer or refuses our key: the NOC asks every 2 minutes. 5 or more failures in 15 minutes.
+      # Stripe does not answer or refuses our key: the NOC asks every 2 minutes (90 s per hanging round). 5 or more failures in 20 minutes.
       - uid: local-person-money-stripe
         title: Stripe does not answer or refuses our key
         condition: C
         data:
           - refId: A
-            relativeTimeRange: { from: 900, to: 0 }
+            relativeTimeRange: { from: 1200, to: 0 }
             datasourceUid: P8E80F9AEF21F6940
             model:
               refId: A
@@ -168,7 +168,7 @@ groups:
               queryType: instant
               editorMode: code
               expr: |-
-                sum(count_over_time({service_name="global-noc"} |= `Stripe event catch-up failed listing events after` | deployment_environment_name!="dev" [15m]))
+                sum(count_over_time({service_name="global-noc"} |= `Stripe event catch-up failed listing events after` | deployment_environment_name!="dev" [20m]))
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
@@ -388,7 +388,7 @@ groups:
         condition: C
         data:
           - refId: A
-            relativeTimeRange: { from: 900, to: 0 }
+            relativeTimeRange: { from: 1200, to: 0 }
             datasourceUid: P8E80F9AEF21F6940
             model:
               refId: A
@@ -396,7 +396,7 @@ groups:
               queryType: instant
               editorMode: code
               expr: |-
-                sum(count_over_time({service_name="global-noc"} |= `Stripe event catch-up failed listing events after` | deployment_environment_name!="dev" [15m]))
+                sum(count_over_time({service_name="global-noc"} |= `Stripe event catch-up failed listing events after` | deployment_environment_name!="dev" [20m]))
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
@@ -408,7 +408,7 @@ groups:
         execErrState: Error
         labels: { team: local-platform, severity: warning }
         annotations:
-          summary: 'The NOC has failed to ask Stripe for events 5 or more times in 15 minutes: card payments may be blocked'
+          summary: 'The NOC has failed to ask Stripe for events 5 or more times in 20 minutes: card payments may be blocked'
           description: 'Line "Stripe event catch-up failed listing events after" (Warning). The duty person is rung for it while Eat Me is open.'
         isPaused: false
 

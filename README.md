@@ -400,7 +400,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | **Delivery prices stopped** (7701, 7702, 7703) | while open | 15 minutes after the first line | every 2 hours while a line is under 65 minutes old |
 | The **day's cap on sign-up texts** (7532, only "daily hard cap reached") | while open; if closed, at opening on the same UTC day | at once | once |
 | **A paid order not getting through** (7408, 7603, 7604): one ring for all of them | **any hour** | at once | every 4 hours while a line is under an hour old |
-| **Stripe** does not answer or refuses our key (5 failures in 15 minutes) | while open | at the 5th | every 2 hours |
+| **Stripe** does not answer or refuses our key (5 failures in 20 minutes) | while open | at the 5th | every 2 hours |
 | The co-op's **signed record** is not valid, so the app refuses every card (the line in both the first and last 5 minutes of 15) | while open | 10 to 15 minutes | every 2 hours |
 | The move-day **test address** | any hour | 3 minutes | every 2 hours |
 
