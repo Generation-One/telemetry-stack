@@ -64,6 +64,35 @@ WRAPPED_CANCELED_STACK = (
     '   at G1.Payments.Services.Stripe.Payments.StripePaymentProvider.ExecuteIntent(ExecuteIntentCtx ctx, CancellationToken ct)'
 )
 
+TIMEOUT_CANCELED_STACK = (
+    'System.Threading.Tasks.TaskCanceledException: The request was canceled due to the configured HttpClient.Timeout of 80 seconds elapsing.\n'
+    ' ---> System.TimeoutException: The operation was canceled.\n'
+    ' ---> System.Threading.Tasks.TaskCanceledException: The operation was canceled.\n'
+    '   at System.Net.Http.HttpClient.HandleFailure(Exception e, Boolean telemetryStarted, HttpResponseMessage response, CancellationTokenSource cts, CancellationToken cancellationToken, CancellationTokenSource pendingRequestsCts)\n'
+    '   at Stripe.SystemNetHttpClient.SendHttpRequest(StripeRequest request, CancellationToken cancellationToken)\n'
+    '   at Stripe.PaymentIntentService.SearchAsync(PaymentIntentSearchOptions options, RequestOptions requestOptions, CancellationToken cancellationToken)\n'
+    '   at G1.Payments.Services.Stripe.Payments.StripePaymentProvider.ExecuteIntent(ExecuteIntentCtx ctx, CancellationToken ct) in /src/StripePaymentProvider.cs:line 61'
+)
+
+OP_CANCELED_TIMEOUT_STACK = (
+    'System.OperationCanceledException: The operation was canceled.\n'
+    ' ---> System.TimeoutException: Request timed out.\n'
+    '   at G1.Payments.Services.Stripe.Payments.StripePaymentProvider.ExecuteIntent(ExecuteIntentCtx ctx, CancellationToken ct)'
+)
+
+WRAPPED_TIMEOUT_STACK = (
+    'System.AggregateException: One or more errors occurred. (The request was canceled due to the configured HttpClient.Timeout of 80 seconds elapsing.)\n'
+    ' ---> System.Threading.Tasks.TaskCanceledException: The request was canceled due to the configured HttpClient.Timeout of 80 seconds elapsing.\n'
+    ' ---> System.TimeoutException: The operation was canceled.\n'
+    '   at G1.Payments.Services.Stripe.Payments.StripePaymentProvider.ExecuteIntent(ExecuteIntentCtx ctx, CancellationToken ct)'
+)
+
+OTHER_TIMEOUT_STACK = (
+    'System.Threading.Tasks.TaskCanceledException: The request was canceled due to the configured HttpClient.Timeout of 80 seconds elapsing.\n'
+    ' ---> System.TimeoutException: The operation was canceled.\n'
+    '   at G1.Noc.Global.Services.Merchant.AgentConfigurationService.GetAsync(String agentId, CancellationToken ct)'
+)
+
 
 def parse_rule(yaml_text, uid):
     """Extract key fields of one rule block from local-person-alerts.yaml."""
@@ -138,6 +167,45 @@ def _split_pipeline(inner):
     return parts
 
 
+def _split_or(stage):
+    """Split a LogQL label-filter stage on ' or ' outside quotes/backticks."""
+    parts, cur = [], []
+    quote = None
+    i = 0
+    n = len(stage)
+    while i < n:
+        ch = stage[i]
+        if quote:
+            cur.append(ch)
+            if ch == '\\' and quote == '"' and i + 1 < n:
+                i += 1
+                cur.append(stage[i])
+            elif ch == quote:
+                quote = None
+            i += 1
+        else:
+            if ch in ('"', '`'):
+                quote = ch
+                cur.append(ch)
+                i += 1
+            elif (
+                i > 0
+                and stage[i - 1].isspace()
+                and stage[i:i + 2] == 'or'
+                and i + 2 < n
+                and stage[i + 2].isspace()
+            ):
+                parts.append(''.join(cur).strip())
+                cur = []
+                i += 2
+            else:
+                cur.append(ch)
+                i += 1
+    if cur:
+        parts.append(''.join(cur).strip())
+    return parts
+
+
 def _unquote(token):
     token = token.strip()
     if len(token) >= 2 and token[0] == '`' and token[-1] == '`':
@@ -187,10 +255,13 @@ def evaluate_logql(expr, records):
         for stage in _split_pipeline(rest[1:]):
             if not stage:
                 continue
-            fm = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*(=|!=|=~|!~)\s*(`[^`]*`|"(?:[^"\\]|\\.)*")$', stage, re.DOTALL)
-            if not fm:
-                raise AssertionError('unparseable label filter stage: %r' % stage)
-            label_checks.append((fm.group(1), fm.group(2), _unquote(fm.group(3))))
+            alts = []
+            for term in _split_or(stage):
+                fm = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*(=|!=|=~|!~)\s*(`[^`]*`|"(?:[^"\\]|\\.)*")$', term, re.DOTALL)
+                if not fm:
+                    raise AssertionError('unparseable label filter stage: %r' % stage)
+                alts.append((fm.group(1), fm.group(2), _unquote(fm.group(3))))
+            label_checks.append(alts)
 
     def match_op(val, op, pat):
         if op == '=':
@@ -231,8 +302,8 @@ def evaluate_logql(expr, records):
                 break
         if not ok:
             continue
-        for k, op, pat in label_checks:
-            if not match_op(str(labels.get(k, '')), op, pat):
+        for alts in label_checks:
+            if not any(match_op(str(labels.get(k, '')), op, pat) for k, op, pat in alts):
                 ok = False
                 break
         if ok:
@@ -323,8 +394,50 @@ class StripeRefusedRuleProofTests(unittest.TestCase):
             make_record(ex_type='System.OperationCanceledException', ex_stack=OP_CANCELED_STACK, age_minutes=2),
             make_record(ex_type='System.AggregateException', ex_stack=WRAPPED_CANCELED_STACK, age_minutes=3),
         ]
-        self.assertFalse(rule_fires(self.chat, recs), 'cancelled request must not alert chat')
-        self.assertFalse(rule_fires(self.phone, recs), 'cancelled request must not ring phone')
+        self.assertFalse(rule_fires(self.chat, recs), 'cancelled request without TimeoutException must not alert chat')
+        self.assertFalse(rule_fires(self.phone, recs), 'cancelled request without TimeoutException must not ring phone')
+
+    def test_real_timeout_one_line_rings_chat_only_not_phone(self):
+        recs = [
+            make_record(ex_type='System.Threading.Tasks.TaskCanceledException', ex_stack=TIMEOUT_CANCELED_STACK, age_minutes=2),
+        ]
+        self.assertTrue(rule_fires(self.chat, recs), 'real timeout must alert chat from the first line')
+        self.assertFalse(rule_fires(self.phone, recs), 'phone must wait for 2 real timeouts in 30 minutes')
+
+    def test_real_timeout_two_lines_in_30m_ring_both(self):
+        for name, recs in (
+            (
+                'task-canceled-with-timeout',
+                [
+                    make_record(ex_type='System.Threading.Tasks.TaskCanceledException', ex_stack=TIMEOUT_CANCELED_STACK, age_minutes=2),
+                    make_record(ex_type='System.Threading.Tasks.TaskCanceledException', ex_stack=TIMEOUT_CANCELED_STACK, age_minutes=10),
+                ],
+            ),
+            (
+                'op-canceled-and-wrapped-with-timeout',
+                [
+                    make_record(ex_type='System.OperationCanceledException', ex_stack=OP_CANCELED_TIMEOUT_STACK, age_minutes=2),
+                    make_record(ex_type='System.AggregateException', ex_stack=WRAPPED_TIMEOUT_STACK, age_minutes=8),
+                ],
+            ),
+        ):
+            with self.subTest(case=name):
+                self.assertTrue(rule_fires(self.chat, recs), 'real timeout must alert chat')
+                self.assertTrue(rule_fires(self.phone, recs), '2 real timeouts in 30m must ring phone')
+
+    def test_real_timeout_dev_or_other_endpoint_rings_neither(self):
+        dev_recs = [
+            make_record(env='dev', ex_type='System.Threading.Tasks.TaskCanceledException', ex_stack=TIMEOUT_CANCELED_STACK, age_minutes=i)
+            for i in (1, 2)
+        ]
+        other_recs = [
+            make_record(ex_type='System.Threading.Tasks.TaskCanceledException', ex_stack=OTHER_TIMEOUT_STACK, age_minutes=i)
+            for i in (1, 2)
+        ]
+        self.assertFalse(rule_fires(self.chat, dev_recs), 'dev timeout must not alert chat')
+        self.assertFalse(rule_fires(self.phone, dev_recs), 'dev timeout must not ring phone')
+        self.assertFalse(rule_fires(self.chat, other_recs), 'unrelated timeout must not alert chat')
+        self.assertFalse(rule_fires(self.phone, other_recs), 'unrelated timeout must not ring phone')
 
     def test_other_service_rings_neither(self):
         recs = [make_record(service='merchant', age_minutes=1), make_record(service='merchant', age_minutes=2)]
@@ -347,9 +460,15 @@ SWITCH_OFFS = [
     ),
     (
         'off-cancel-filter',
-        '| exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` | exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` ',
+        '| exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` | exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` ',
         '',
         'test_cancelled_requests_ring_neither',
+    ),
+    (
+        'off-timeout-exception',
+        ' or exception_stacktrace =~ `(?s).*TimeoutException.*`',
+        '',
+        'test_real_timeout_two_lines_in_30m_ring_both',
     ),
     (
         'off-phone-threshold',
@@ -389,7 +508,7 @@ def run_switch_offs():
             )
             combined = proc.stdout + proc.stderr
             first_err = next((ln for ln in combined.splitlines() if ln.startswith('AssertionError:')), '')
-            if proc.returncode != 0 and first_err.startswith('AssertionError:'):
+            if proc.returncode == 1 and first_err.startswith('AssertionError:'):
                 print('RED (proven) %-28s -> %s (%s)' % (name, test_name, first_err[:120]))
             else:
                 print('NOT PROVEN   %-28s -> rc=%d %s' % (name, proc.returncode, combined[-300:]))

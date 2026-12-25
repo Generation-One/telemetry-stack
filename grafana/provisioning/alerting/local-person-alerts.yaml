@@ -190,11 +190,13 @@ groups:
           mute_time_intervals: [eat-me-closed]
         isPaused: false
 
-      # Stripe refuses new payments while still answering event catch-up (Penny, 25 Dec 2026 14:00):
+      # Stripe refuses new payments while still answering event catch-up (Penny, 25 Dec 2026 14:00; timeout update 16:15):
       # In G1.Noc.Global v3.0.0-dev.14 (Core 3.0.0-dev.5, Serilog.Sinks.OpenTelemetry 4.3.1), an unhandled exception in
       # StripePaymentProvider.ExecuteIntent escapes to Kestrel in Production (no UseExceptionHandler), which logs
       # Error "An unhandled exception was thrown by the application." with OTLP attributes exception.type and
       # exception.stacktrace -> Loki structured metadata exception_type and exception_stacktrace.
+      # Cancelled calls (TaskCanceledException/OperationCanceledException) are excluded unless exception_stacktrace also
+      # holds TimeoutException (real HttpClient timeout when Stripe hangs and the client stays connected).
       # HOLD UNTIL CONFIRMED ON BUILD1: verify field names and full stack trace against one real Production line in Loki.
       - uid: local-person-money-stripe-refused
         title: Stripe is refusing new payments
@@ -209,7 +211,7 @@ groups:
               queryType: instant
               editorMode: code
               expr: |-
-                sum(count_over_time({service_name="global-noc"} |= `An unhandled exception was thrown by the application` | severity_text="Error" | deployment_environment_name!="dev" | exception_stacktrace =~ `(?s).*StripePaymentProvider\.ExecuteIntent.*` | exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` | exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` [30m]))
+                sum(count_over_time({service_name="global-noc"} |= `An unhandled exception was thrown by the application` | severity_text="Error" | deployment_environment_name!="dev" | exception_stacktrace =~ `(?s).*StripePaymentProvider\.ExecuteIntent.*` | exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` | exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` [30m]))
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
@@ -426,7 +428,7 @@ groups:
               queryType: instant
               editorMode: code
               expr: |-
-                sum(count_over_time({service_name="global-noc"} |= `An unhandled exception was thrown by the application` | severity_text="Error" | deployment_environment_name!="dev" | exception_stacktrace =~ `(?s).*StripePaymentProvider\.ExecuteIntent.*` | exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` | exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` [30m]))
+                sum(count_over_time({service_name="global-noc"} |= `An unhandled exception was thrown by the application` | severity_text="Error" | deployment_environment_name!="dev" | exception_stacktrace =~ `(?s).*StripePaymentProvider\.ExecuteIntent.*` | exception_type !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` | exception_stacktrace !~ `(?s).*(TaskCanceledException|OperationCanceledException).*` or exception_stacktrace =~ `(?s).*TimeoutException.*` [30m]))
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
@@ -439,7 +441,7 @@ groups:
         labels: { team: local-platform, severity: warning }
         annotations:
           summary: 'The NOC threw an unhandled exception in StripePaymentProvider.ExecuteIntent: Stripe may be refusing new payments'
-          description: 'Unhandled Production exception in global-noc naming StripePaymentProvider.ExecuteIntent (excluding TaskCanceledException and OperationCanceledException). Chat alerts from the first line; the duty person is rung on 2 or more in 30 minutes while Eat Me is open.'
+          description: 'Unhandled Production exception in global-noc naming StripePaymentProvider.ExecuteIntent (excluding TaskCanceledException and OperationCanceledException unless exception_stacktrace also holds TimeoutException). Chat alerts from the first line; the duty person is rung on 2 or more in 30 minutes while Eat Me is open.'
         isPaused: false
 
       - uid: local-chat-signed-record
