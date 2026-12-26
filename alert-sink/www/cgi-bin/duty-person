@@ -1,0 +1,6 @@
+#!/bin/sh
+# The stand-in entry of the person's two contact points (grafana/provisioning/alerting/local-live-alerts.yaml). It throws the message away and logs one line: an alert can quote a log line, and this
+# container's log is not kept to the 30 days.
+head -c "${CONTENT_LENGTH:-0}" >/dev/null
+printf '%s alert-sink: an alert was due to the duty person\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >&2
+printf 'Content-Type: text/plain\r\n\r\nok\n'

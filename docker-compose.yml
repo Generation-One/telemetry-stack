@@ -55,12 +55,65 @@ services:
           export GF_SMTP_ENABLED=false
           echo "held-order mail is OFF: no readable key file at $$key"
         fi
+        # A person as second receiver of our own alerts (T-1224; README, "A person as second receiver"). The two values
+        # are read here, and a missing, unreadable or blank file gives "not-set": Grafana starts and our chat is told as
+        # before, only the person is not reached, and the log says so.
+        read_value() { if [ -f "$$1" ] && [ -r "$$1" ]; then tr -d '[:space:]' < "$$1"; fi; }
+        secrets=/etc/grafana/provisioning/secrets
+        DUTY_PERSON_TO="$$(read_value "$$secrets/duty-person-to")"
+        DUTY_PERSON_SENDER="$$(read_value "$$secrets/duty-person-sender")"
+        if [ -z "$$DUTY_PERSON_CONTACTS" ]; then
+          echo "duty person: OFF, .env does not set DUTY_PERSON_CONTACTS; only our alert chat is told"
+        elif [ -z "$$DUTY_PERSON_TO" ] || [ -z "$$DUTY_PERSON_SENDER" ]; then
+          echo "duty person: NOT REACHED, duty-person-to or duty-person-sender is missing, unreadable or blank"
+        else
+          echo "duty person: ON"
+        fi
+        # One line of what to do next: a role, never a person or a number. Characters that would be read as part of a
+        # template or a variable are dropped. Missing: the message says so, and so does this log.
+        next_file="$$secrets/duty-person-next"
+        next=""
+        if [ -f "$$next_file" ] && [ -r "$$next_file" ]; then
+          next="$$(tr '\n\t' '  ' < "$$next_file" | tr -d '\r{}<>&$$' | sed 's/^ *//; s/ *$$//' | cut -c1-160)"
+        fi
+        if [ -z "$$next" ]; then
+          echo "duty person: next step NOT WRITTEN (secrets/duty-person-next)"
+          next="(no next step was written at set-up: tell Local)"
+        elif printf '%s' "$$next" | grep -qE '[0-9]([[:space:].()/-]*[0-9]){5,}|@'; then
+          echo "duty person: next step REFUSED, it holds a phone number or an email address: name a role only, the line goes to an outside company"
+          next="(the next step was refused at set-up: it held a number or an address. Tell Local)"
+        fi
+        export DUTY_PERSON_NEXT="$$next"
+        # Opening hours: the first line of the file in place says what they are.
+        hours="$$(sed -n '1s/^# hours: //p' /etc/grafana/provisioning/alerting/local-opening-hours.yaml 2>/dev/null)"
+        if [ -z "$$hours" ] || [ "$$hours" = "NOT SET" ]; then
+          echo "duty person: opening hours NOT SET, rung at any hour"
+        else
+          echo "duty person: opening hours $$hours"
+        fi
+        export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"
         exec /run.sh
     ports:
       - "127.0.0.1:3005:3000"
     volumes:
       - grafana_storage:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning
+      # The person as second receiver (T-1224): the server's .env names the real contact points and they take the
+      # place of the "not set up" file. A name with no file behind it stops "docker compose up" instead of mounting
+      # an empty folder.
+      - type: bind
+        source: ${DUTY_PERSON_CONTACTS:-./grafana/provisioning/alerting/local-duty-person.yaml}
+        target: /etc/grafana/provisioning/alerting/local-duty-person.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      # Eat Me's opening hours, when the server has its own file (ops/write-opening-hours.py).
+      - type: bind
+        source: ${DUTY_PERSON_HOURS:-./grafana/provisioning/alerting/local-opening-hours.yaml}
+        target: /etc/grafana/provisioning/alerting/local-opening-hours.yaml
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       - GF_SERVER_ROOT_URL=https://${GRAFANA_DOMAIN:-grafana.localhost}
       - GF_SERVER_DOMAIN=${GRAFANA_DOMAIN:-grafana.localhost}
@@ -90,6 +143,8 @@ services:
       # mailed; Grafana still starts (local-held-order-alerts.yaml says why).
       - HELD_ORDER_EMAIL_LIVE=${HELD_ORDER_EMAIL_LIVE:-}
       - HELD_ORDER_EMAIL_TEST=${HELD_ORDER_EMAIL_TEST:-}
+      # Only so that the start script can say in the log whether the person is set up (T-1224).
+      - DUTY_PERSON_CONTACTS=${DUTY_PERSON_CONTACTS:-}
     restart: unless-stopped
 
   # http://localhost:9090/

@@ -1,0 +1,10 @@
+# hours: NOT SET
+# When Eat Me is CLOSED, as a mute timing (local-person-alerts.yaml). THIS VERSION MUTES NOTHING: until the hours are set the
+# person is rung at any hour, never silently left unrung. The server's own file is written by ops/write-opening-hours.py and
+# docker-compose.yml puts it in this file's place when .env says DUTY_PERSON_HOURS (README, "A person as second receiver").
+apiVersion: 1
+muteTimes:
+  - orgId: 1
+    name: eat-me-closed
+    time_intervals:
+      - years: ['1970']
