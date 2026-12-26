@@ -1,0 +1,71 @@
+# An order the restaurant did not accept (T-1224, Dec 2026; finish-list row 5). Eat Me is open, its kitchen tablet is signed
+# out or silent, and nobody presses Accept: the Hub cancels the order 3 min 30 s after it was placed and refunds it. This rule
+# tells the person who answers restaurants, so they ring the restaurant before the next customer orders too.
+#
+# THE LINE (G1.Merchant.Hub 3.0.0-dev.21, OrderStateService.CancelScheduledOrder, about line 342; Information level), as the
+# central log shows it from Hub dev.19 on: "(<thread>) [[redacted]] Scheduled cancel applied, Placed -> Ending".
+#   - Only Placed and PendingPayment orders have such a deadline, and accepting clears it. So "Placed -> Ending" is exactly
+#     "nobody accepted it". "PendingPayment -> Ending" (an unpaid order that ran out) must NOT match: keep the whole text.
+#   - An order the kitchen rejects or a manager cancels goes another way (ChangeOrderStatus) and never writes this line.
+#   - The order's short id is redacted, so the alert cannot name the order. The person finds it on the kitchen screen.
+#
+# ONE ALERT PER LINE, so a second order is never swallowed while the first alert is still open. Two lines can be identical
+# and, from one Hub, often share the same millisecond time stamp (seen in the central log, 24 Dec). Each line's
+# "observed_timestamp" (nanoseconds, kept by Loki beside the line) is finer: no two lines of one Hub shared it in 7,000
+# lines. It becomes the label "cancelled_at", and the routes group by it (local-live-alerts.yaml), so each line is its own
+# message. Should a line ever come without it, the line's own time stands in.
+#
+# LIVE: EAT ME ONLY, named twice: here (tenant "eatme", read back at the move: a wrong name leaves this alert silent) and in
+# the person's route in local-live-alerts.yaml. Every dev line goes to our own alert chat, marked TEST, never to the person.
+# When another restaurant opens, add its tenant in both places and make the person's text name the restaurant.
+#
+# THE WINDOW, 10 minutes, must be longer than a line can be late on its way to the log, or a late line is never seen. The
+# alert ends by itself when the line leaves the window; no "resolved" message is sent (it would not mean the kitchen is back).
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: local-restaurant-orders
+    folder: Local live alerts
+    interval: 1m
+    rules:
+      - uid: local-unaccepted-order
+        title: Local order not accepted by the restaurant
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: P8E80F9AEF21F6940
+            model:
+              refId: A
+              datasource: { type: loki, uid: P8E80F9AEF21F6940 }
+              queryType: instant
+              editorMode: code
+              expr: 'label_replace(sum by (deployment_environment_name, service_tenant_name, cancelled_at) (count_over_time({service_name="merchant"} |= `Scheduled cancel applied, Placed -> Ending` | deployment_environment_name="dev" or service_tenant_name="eatme" | label_format cancelled_at=`{{ if .observed_timestamp }}{{ .observed_timestamp }}{{ else }}{{ __timestamp__ | unixEpochNanos }}{{ end }}` [10m])), "env", "test", "deployment_environment_name", "dev")'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 0s
+        # No unaccepted order is the normal state. A query that fails is an alert with no "cancelled_at" and no tenant: it
+        # matches none of this rule's routes and falls to the top route, our own alert chat, never the restaurant person.
+        noDataState: OK
+        execErrState: Error
+        labels:
+          team: restaurant-orders
+          severity: critical
+          alert: order-not-accepted
+        annotations:
+          summary: '{{ if not (index $labels "cancelled_at") }}The unaccepted-order alert itself is failing: its query to Loki did not run{{ else if eq (index $labels "env") "test" }}TEST box: the test restaurant {{ index $labels "service_tenant_name" }} did not accept an order and it was cancelled{{ else }}Eat Me did not accept an order and it was cancelled; the restaurant person is told{{ end }}'
+          description: 'One message per cancelled order (README, "An order the restaurant did not accept"). Nothing names the order: the log hides its id.'
+        isPaused: false

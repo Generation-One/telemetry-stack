@@ -1,0 +1,13 @@
+# Way back for the unaccepted-order alert (README, "An order the restaurant did not accept"). Grafana keeps a provisioned rule
+# and contact point after their file is gone. Copy this file into grafana/provisioning/alerting/ for ONE start, together
+# with the earlier alerting files and without local-restaurant-order-alerts.yaml and local-restaurant-person.yaml, then
+# delete the copy. A receiver added later under another uid needs its own line here.
+apiVersion: 1
+deleteRules:
+  - orgId: 1
+    uid: local-unaccepted-order
+deleteContactPoints:
+  - orgId: 1
+    uid: restaurant-person-push
+  - orgId: 1
+    uid: restaurant-person
