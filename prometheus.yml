@@ -241,14 +241,15 @@ scrape_configs:
         targets: [https://dev1b.generation.one/dsp/api/health/status]
     relabel_configs: *health_relabel
 
-  # The duty person's own health reading (T-1224): Eat Me's server and the delivery company, failing only when they say
-  # Unhealthy (Degraded rings nobody). Rule "local-person-unhealthy" in local-person-alerts.yaml.
+  # The duty person's own health reading (T-1224): Eat Me's server and the delivery company, failing when they say
+  # Unhealthy, and Eat Me's also when only its delivery check is Degraded. No other Degraded reading rings anybody.
+  # Rule "local-person-unhealthy" in local-person-alerts.yaml. The modules are in blackbox/blackbox.yml.
   - job_name: 'local-person-health'
     scrape_interval: 60s
     scrape_timeout: 15s
     metrics_path: /probe
     static_configs:
-      - labels: { module: health_strict, box: apt2, kind: merchant-hub }
+      - labels: { module: health_hub_dsp_auth, box: apt2, kind: merchant-hub }
         targets: [https://local.eatmeimfamous.com/merchant/api/health/status]
       - labels: { module: health_strict, box: cmt, kind: dsp }
         targets: [https://fleet.the-local.one/api/health/status]

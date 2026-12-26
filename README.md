@@ -398,7 +398,7 @@ Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one 
 | What | Rings | How soon | Again |
 |---|---|---|---|
 | **Ordering or delivery down:** "not answering" for Eat Me's server and kitchen screen, the delivery company, the restaurants' co-op, the delivery co-op (without it a courier's phone stops hearing of offers within an hour), the network centre, the route server, the sign-in of Eat Me's kitchen and of the fleet | while open | 15 minutes | every 2 hours |
-| Eat Me's server or the delivery company says **Unhealthy** (never Degraded) | while open | 15 minutes | every 2 hours |
+| Eat Me's server or the delivery company says **Unhealthy**; or Eat Me's server says its delivery company refuses it or does not answer it (the one **Degraded** reading that rings) | while open | 15 minutes (the refusal: 15 to 20, the server rechecks every 5) | every 2 hours |
 | The alert server **cannot check** those (its prober or Prometheus is gone) | while open | 15 minutes | every 2 hours |
 | The **alert server is down** (sent by the watcher on its own server) | while open | 15 to 20 minutes | every 2 hours |
 | **Delivery prices stopped** (7701, 7702, 7703) | while open | 15 minutes after the first line | every 2 hours while a line is under 65 minutes old |
@@ -448,7 +448,7 @@ It prints the week: **read it back** to the person who gave it. **Never edit the
 **No new Grafana image is pulled here.** Every command that makes the container again has `--pull never`; `sudo docker exec grafana grafana server -v` says 12.3.0 before and after each.
 
 1. A yes for Pushover (a new outside company that gets alert text), a person, and a Pushover application of ours (free; the person pays for their app once).
-2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin). Copy to the alert server `docker-compose.yml`, the **whole** of `grafana/provisioning/alerting/` (the person's rules need `local-opening-hours.yaml`: without it Grafana does not start), `grafana/duty-person/`, `ops/write-opening-hours.py`, `ops/duty-person-readback.sh`, `ops/duty-person-rules-check.py` and `alert-sink/www/cgi-bin/duty-person` (executable); then `sudo docker compose up -d --no-deps --pull never grafana`. The log says `duty person: OFF`. It needs no person and no yes. `prometheus.yml` is not copied here: its job `local-person-health` comes with the move-day file.
+2. **After the roll-out under "Held orders"** (this `docker-compose.yml` carries its Grafana version pin). Copy to the alert server `docker-compose.yml`, the **whole** of `grafana/provisioning/alerting/` (the person's rules need `local-opening-hours.yaml`: without it Grafana does not start), `grafana/duty-person/`, `ops/write-opening-hours.py`, `ops/duty-person-readback.sh`, `ops/duty-person-rules-check.py` and `alert-sink/www/cgi-bin/duty-person` (executable); then `sudo docker compose up -d --no-deps --pull never grafana`. The log says `duty person: OFF`. It needs no person and no yes. `prometheus.yml` is not copied here: its job `local-person-health` comes with the move-day file. That job needs `blackbox/blackbox.yml` with the module `health_hub_dsp_auth` first (write the file in place, then `sudo docker restart blackbox-exporter`); without it Eat Me's reading fails and the read-back says so.
 3. Put the three files on the alert server and **check the key and token with Pushover before anything uses them** (no message is sent):
    ```bash
    sudo bash -c 'cd /opt/telemetry-stack/grafana/provisioning/secrets
@@ -493,7 +493,19 @@ It prints the week: **read it back** to the person who gave it. **Never edit the
 cd /opt/telemetry-stack && sudo python3 ops/duty-person-rules-check.py
 ```
 
-It ends `PASS`, or `RED` naming each rule that cannot ring: a query that fails, a rule that sees nothing, an error in Grafana's log in the last 24 hours, fewer than nine person rules, or a rules file Grafana has not loaded. It is read only and calls no Grafana API (a call with a made-up address would create an admin user). **Do not use the rule's health in Grafana for this:** a person rule shows as healthy while its query fails.
+It ends `PASS`, or `RED` naming what failed:
+- any person rule whose query fails, sees nothing, logged an evaluation error in Grafana in the last 24 hours, fewer than nine person rules, or a rules file Grafana has not loaded;
+- any failed delivery of a message to the phone (Pushover / `local-duty-person-ring`) or to the chat (`local-platform-lead` webhook) in Grafana's last 24 hours of logs, naming which channel failed;
+- any service a person alert reads the log of that sent zero `deployment_environment_name="prod"` lines to Loki within its expected window (`global-noc` 26h for daily `BooksCheckTask`, `merchant-coop` 2h for hourly `OrderStatisticsCalculationService`, Eat Me's Hub `merchant` with `service_tenant_name="eatme"` 2h for hourly `DspCoopFleetSyncTask`, and `dsp` with `service_tenant_name="localcoop"` 2h for 30-minute `DspCoopCustomerSyncTask`);
+- the live co-op's public `GET https://merchant-mt.generation.one/api/discovery` fetched from inside the Grafana container (checking both outbound HTTPS/DNS and that `signedRecord` is present, signed, and unexpired).
+
+The watcher on `osrm-mt-1` cannot be read from `observability.generation.one`: by default the script prints `not checked here` with the one command Ops runs on `osrm-mt-1` instead:
+
+```bash
+sudo journalctl -t watch-observability --since "24 hours ago" --no-pager | grep -E "webhook (answered|file)|could not be (posted|rung)|way answered|next step REFUSED" || true
+```
+
+(Pass `--watcher-log <file>` if you have copied that output locally and want the script to check it too.) Any question that could not be asked fails (`RED`), never `ok`. No secret, key, token, webhook URL, or person's address is printed. It is read only and calls no Grafana API (a call with a made-up address would create an admin user). **Do not use the rule's health in Grafana for this:** a person rule shows as healthy while its query fails. Unit tests (Python only, no container): `python3 ops/test-duty-person-rules-check.py`.
 
 ### Changing how the person is reached
 
