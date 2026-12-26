@@ -1,0 +1,9 @@
+# The restaurant person is NOT SET UP (T-1224). docker-compose.yml puts grafana/restaurant-person/pushover.yaml in this file's
+# place when the server's .env says so (README, "An order the restaurant did not accept").
+# Grafana keeps a contact point after the file that made it is gone, so this file takes the person's entry out again:
+# removing the .env line and recreating Grafana switches the person off. On a server that never had it, it does nothing.
+# A new way of reaching them keeps this uid, or adds its own here.
+apiVersion: 1
+deleteContactPoints:
+  - orgId: 1
+    uid: restaurant-person-push

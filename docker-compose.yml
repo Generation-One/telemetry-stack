@@ -38,16 +38,128 @@ services:
   # Protected by Pomerium - access via https://grafana.localhost
   grafana:
     container_name: grafana
-    image: grafana/grafana-oss
+    # Pinned (T-1223): recreating the container must not change the version. Compared with what the server runs before
+    # the roll-out (README, "Held orders", step 3).
+    image: grafana/grafana:12.3.0
+    # The mail key (T-1223). The image's own start script (/run.sh) stops if GF_SMTP_PASSWORD__FILE names a file it
+    # cannot read, so the variable is set here, and only when the key file is there and readable. Without it mail is
+    # switched off and Grafana starts as usual: a missing key never stops Grafana or our alerts.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        key=/etc/grafana/provisioning/secrets/smtp-key
+        if [ -f "$$key" ] && [ -r "$$key" ] && [ -s "$$key" ]; then
+          export GF_SMTP_PASSWORD__FILE="$$key"
+        else
+          export GF_SMTP_ENABLED=false
+          echo "held-order mail is OFF: no readable key file at $$key"
+        fi
+        # The fleet's duty person on their phone, beside the mail (T-1224; README, "The fleet's duty person on their
+        # phone"). Their own key is fleet-person-to; our sending token is duty-person-sender. A missing or blank key gives
+        # "not-set": Grafana starts and mails as before.
+        fleet=/etc/grafana/provisioning/secrets/fleet-person-to
+        FLEET_PERSON_TO=""
+        if [ -f "$$fleet" ] && [ -r "$$fleet" ]; then FLEET_PERSON_TO="$$(tr -d '[:space:]' < "$$fleet")"; fi
+        if [ -z "$$FLEET_PERSON_CONTACTS" ]; then
+          echo "fleet person: OFF, .env does not set FLEET_PERSON_CONTACTS; mail only"
+        elif [ -z "$$FLEET_PERSON_TO" ] || ! grep -qs '[^[:space:]]' /etc/grafana/provisioning/secrets/duty-person-sender; then
+          echo "fleet person: NOT REACHED by phone, fleet-person-to or duty-person-sender is missing or blank; mail as before"
+        else
+          echo "fleet person: ON"
+        fi
+        export FLEET_PERSON_TO="$${FLEET_PERSON_TO:-not-set}"
+        # A person as second receiver of our own alerts (T-1224; README, "A person as second receiver"). The two values
+        # are read here, and a missing, unreadable or blank file gives "not-set": Grafana starts and our chat is told as
+        # before, only the person is not reached, and the log says so.
+        read_value() { if [ -f "$$1" ] && [ -r "$$1" ]; then tr -d '[:space:]' < "$$1"; fi; }
+        secrets=/etc/grafana/provisioning/secrets
+        DUTY_PERSON_TO="$$(read_value "$$secrets/duty-person-to")"
+        DUTY_PERSON_SENDER="$$(read_value "$$secrets/duty-person-sender")"
+        if [ -z "$$DUTY_PERSON_CONTACTS" ]; then
+          echo "duty person: OFF, .env does not set DUTY_PERSON_CONTACTS; only our alert chat is told"
+        elif [ -z "$$DUTY_PERSON_TO" ] || [ -z "$$DUTY_PERSON_SENDER" ]; then
+          echo "duty person: NOT REACHED, duty-person-to or duty-person-sender is missing, unreadable or blank"
+        else
+          echo "duty person: ON"
+        fi
+        # One line of what to do next: a role, never a person or a number. Characters that would be read as part of a
+        # template or a variable are dropped. Missing: the message says so, and so does this log.
+        next_file="$$secrets/duty-person-next"
+        next=""
+        if [ -f "$$next_file" ] && [ -r "$$next_file" ]; then
+          next="$$(tr '\n\t' '  ' < "$$next_file" | tr -d '\r{}<>&$$' | sed 's/^ *//; s/ *$$//' | cut -c1-160)"
+        fi
+        if [ -z "$$next" ]; then
+          echo "duty person: next step NOT WRITTEN (secrets/duty-person-next)"
+          next="(no next step was written at set-up: tell Local)"
+        elif printf '%s' "$$next" | grep -qE '[0-9]([[:space:].()/-]*[0-9]){5,}|@'; then
+          echo "duty person: next step REFUSED, it holds a phone number or an email address: name a role only, the line goes to an outside company"
+          next="(the next step was refused at set-up: it held a number or an address. Tell Local)"
+        fi
+        export DUTY_PERSON_NEXT="$$next"
+        # Opening hours: the first line of the file in place says what they are.
+        hours="$$(sed -n '1s/^# hours: //p' /etc/grafana/provisioning/alerting/local-opening-hours.yaml 2>/dev/null)"
+        if [ -z "$$hours" ] || [ "$$hours" = "NOT SET" ]; then
+          echo "duty person: opening hours NOT SET, rung at any hour"
+        else
+          echo "duty person: opening hours $$hours"
+        fi
+        export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"
+        # The restaurant person (T-1224; README, "An order the restaurant did not accept"): only their own key is new; we send
+        # with the duty person's sender, read above ("not-set" there when its file is missing). Grafana starts either way.
+        RESTAURANT_PERSON_TO="$$(read_value "$$secrets/restaurant-person-to")"
+        if [ -z "$$RESTAURANT_PERSON_CONTACTS" ]; then
+          echo "restaurant person: OFF, .env does not set RESTAURANT_PERSON_CONTACTS; nobody is told of an unaccepted order"
+        elif [ -z "$$RESTAURANT_PERSON_TO" ] || [ "$$DUTY_PERSON_SENDER" = "not-set" ]; then
+          echo "restaurant person: NOT REACHED, restaurant-person-to or duty-person-sender is missing, unreadable or blank"
+        else
+          echo "restaurant person: ON"
+        fi
+        export RESTAURANT_PERSON_TO="$${RESTAURANT_PERSON_TO:-not-set}"
+        exec /run.sh
     ports:
       - "127.0.0.1:3005:3000"
     volumes:
       - grafana_storage:/var/lib/grafana
+      # The fleet's duty person on their phone (T-1224): as below, for the fleet. The default file takes the entries out.
+      - type: bind
+        source: ${FLEET_PERSON_CONTACTS:-./grafana/provisioning/alerting/local-fleet-person.yaml}
+        target: /etc/grafana/provisioning/alerting/local-fleet-person.yaml
+        read_only: true
+        bind:
+          create_host_path: false
       - ./grafana/provisioning:/etc/grafana/provisioning
+      # The restaurant person (T-1224): the server's .env names their real contact point, which takes the place of the
+      # "not set up" file. A name with no file behind it stops "docker compose up".
+      - type: bind
+        source: ${RESTAURANT_PERSON_CONTACTS:-./grafana/provisioning/alerting/local-restaurant-person.yaml}
+        target: /etc/grafana/provisioning/alerting/local-restaurant-person.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      # The person as second receiver (T-1224): the server's .env names the real contact points and they take the
+      # place of the "not set up" file. A name with no file behind it stops "docker compose up" instead of mounting
+      # an empty folder.
+      - type: bind
+        source: ${DUTY_PERSON_CONTACTS:-./grafana/provisioning/alerting/local-duty-person.yaml}
+        target: /etc/grafana/provisioning/alerting/local-duty-person.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      # Eat Me's opening hours, when the server has its own file (ops/write-opening-hours.py).
+      - type: bind
+        source: ${DUTY_PERSON_HOURS:-./grafana/provisioning/alerting/local-opening-hours.yaml}
+        target: /etc/grafana/provisioning/alerting/local-opening-hours.yaml
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       - GF_SERVER_ROOT_URL=https://${GRAFANA_DOMAIN:-grafana.localhost}
       - GF_SERVER_DOMAIN=${GRAFANA_DOMAIN:-grafana.localhost}
       - GF_SERVER_SERVE_FROM_SUB_PATH=false
+      # Alert history quotes the start of the log line that raised an alert: same keeping time as logs.
+      - GF_UNIFIED_ALERTING_STATE_HISTORY_ANNOTATIONS_MAX_AGE=30d
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_USERS_AUTO_ASSIGN_ORG=true
       - GF_USERS_AUTO_ASSIGN_ORG_ROLE=Admin
@@ -58,6 +170,25 @@ services:
       - GF_AUTH_DISABLE_LOGIN_FORM=true
       - GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN=false
       - GF_AUTH_DISABLE_SIGNOUT_MENU=true
+      # Mail (T-1223), for the held-order email. OFF until the server's .env says
+      # GRAFANA_SMTP_ENABLED=true AND the key file is there (see "entrypoint" above). The mail server, the login name and the two
+      # addresses come from the server's .env; none of them is in git. README, "Held orders", has the order.
+      - GF_SMTP_ENABLED=${GRAFANA_SMTP_ENABLED:-false}
+      - GF_SMTP_HOST=${GRAFANA_SMTP_HOST:-}
+      - GF_SMTP_STARTTLS_POLICY=MandatoryStartTLS
+      - GF_SMTP_USER=${GRAFANA_SMTP_USER:-}
+      - GF_SMTP_FROM_ADDRESS=no-reply@generation.one
+      - GF_SMTP_FROM_NAME=Local alerts
+      # Only so that the start script can say in the log whether their phone is set up (T-1224).
+      - FLEET_PERSON_CONTACTS=${FLEET_PERSON_CONTACTS:-}
+      # Addresses of the fleet's named person (live) and of the tester, from the server's .env. Empty means nobody is
+      # mailed; Grafana still starts (local-held-order-alerts.yaml says why).
+      - HELD_ORDER_EMAIL_LIVE=${HELD_ORDER_EMAIL_LIVE:-}
+      - HELD_ORDER_EMAIL_TEST=${HELD_ORDER_EMAIL_TEST:-}
+      # Only so that the start script can say in the log whether the person is set up (T-1224).
+      - DUTY_PERSON_CONTACTS=${DUTY_PERSON_CONTACTS:-}
+      # The same for the restaurant person (T-1224).
+      - RESTAURANT_PERSON_CONTACTS=${RESTAURANT_PERSON_CONTACTS:-}
     restart: unless-stopped
 
   # http://localhost:9090/
@@ -169,6 +300,9 @@ services:
       - "4317:4317"   # OTLP gRPC receiver
       - "4318:4318"   # OTLP http receiver
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
       
 volumes:
   grafana_storage:

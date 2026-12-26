@@ -1,0 +1,39 @@
+# Way back for the whole of the person's part (README, "A person as second receiver"). Grafana keeps provisioned rules and
+# contact points after their files are gone. Copy this file into grafana/provisioning/alerting/ for ONE start, together with
+# the earlier docker-compose.yml and without local-person-alerts.yaml, local-opening-hours.yaml and local-duty-person.yaml,
+# then delete the copy. The mute timing "eat-me-closed" stays behind, unused: deleting it in the same start stops Grafana.
+apiVersion: 1
+deleteRules:
+  - orgId: 1
+    uid: local-person-ordering-down
+  - orgId: 1
+    uid: local-person-unhealthy
+  - orgId: 1
+    uid: local-person-money-order
+  - orgId: 1
+    uid: local-person-money-stripe
+  - orgId: 1
+    uid: local-person-money-coop-record
+  - orgId: 1
+    uid: local-person-prices-stopped
+  - orgId: 1
+    uid: local-person-sms-cap
+  - orgId: 1
+    uid: local-person-blind
+  - orgId: 1
+    uid: local-person-test-address
+  - orgId: 1
+    uid: local-chat-stripe-catchup
+  - orgId: 1
+    uid: local-chat-signed-record
+  - orgId: 1
+    uid: local-chat-check-money-order
+  - orgId: 1
+    uid: local-chat-check-prices
+  - orgId: 1
+    uid: local-chat-check-sms-cap
+deleteContactPoints:
+  - orgId: 1
+    uid: local-duty-person-ring-push
+  - orgId: 1
+    uid: local-duty-person-ring

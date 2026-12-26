@@ -1,0 +1,47 @@
+# The fleet's duty person on their phone, by Pushover, BESIDE the mail (T-1224). NOT loaded from this folder:
+# docker-compose.yml puts it in the place of grafana/provisioning/alerting/local-fleet-person.yaml when the server's .env says
+# FLEET_PERSON_CONTACTS=./grafana/fleet-person/pushover.yaml (README, "The fleet's duty person on their phone").
+# Each entry is ADDED to the live contact point of the same name (the mail stays). Live fleet only: the test contact points
+# get nothing here. Two values, each from its own file on the server, never from git:
+#   FLEET_PERSON_TO      the fleet person's own Pushover user key            secrets/fleet-person-to
+#   DUTY_PERSON_SENDER   our application token, the same file as for ours    secrets/duty-person-sender
+# The container's start puts "not-set" where a file is missing, so Grafana starts either way.
+# NO "$" anywhere else in the settings. NO ORDER LEAVES BY PHONE (Pushover is an outside company): no order number and no
+# link to an order, only how many, what to do and the fleet screen. The links are in the mail. No name, address or phone
+# number. ops/fleet-person-proof.py is red for a message holding an order.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: fleet-courier-live
+    receivers:
+      - uid: fleet-courier-live-push
+        type: pushover
+        disableResolveMessage: true
+        settings:
+          userKey: '$__env{FLEET_PERSON_TO}'
+          apiToken: '$__env{DUTY_PERSON_SENDER}'
+          priority: '2'       # minutes count: rings until acknowledged
+          retry: '60'
+          expire: '1800'      # the list comes again after 30 minutes
+          uploadImage: false
+          title: 'Local: ACT NOW, orders without a courier ({{ len .Alerts.Firing }})'
+          message: |-
+            Orders without a courier: {{ len .Alerts.Firing }}.
+            Open your fleet screen now: fleet.the-local.one/ops
+            Phone a courier and send the offer by hand, or end the order. Which orders, and the steps, are in your email.
+  - orgId: 1
+    name: fleet-held-orders-live
+    receivers:
+      - uid: fleet-held-orders-live-push
+        type: pushover
+        disableResolveMessage: true
+        settings:
+          userKey: '$__env{FLEET_PERSON_TO}'
+          apiToken: '$__env{DUTY_PERSON_SENDER}'
+          priority: '0'       # an ordinary message: a held order has hours
+          uploadImage: false
+          title: 'Local: money is waiting for your decision ({{ len .Alerts.Firing }})'
+          message: |-
+            Held orders waiting for your decision: {{ len .Alerts.Firing }}.
+            Open your fleet screen today: fleet.the-local.one/ops
+            Which orders, and the steps, are in your email.

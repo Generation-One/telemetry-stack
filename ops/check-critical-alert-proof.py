@@ -3,7 +3,8 @@
 ops/synthetic-critical-lines.py: the block rule it landed in, its code (or CODE MISSING), the env route, firing and resolved.
 usage: check-critical-alert-proof.py <posts dir> [--show] [--resolved]
   --show      print what each row did, without pass/fail (used for the OLD rules, to show the gap)
-  --resolved  also require a 'resolved' post for every alert that fired
+  --resolved  also require a 'resolved' post for every alert that fired (row B77, code 7708, clears only after 12
+              minutes: wait at least 14 after the push)
 """
 import json, re, subprocess, sys, os
 log, show, need_resolved = sys.argv[1], '--show' in sys.argv, '--resolved' in sys.argv

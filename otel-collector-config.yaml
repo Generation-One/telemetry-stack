@@ -19,9 +19,6 @@ exporters:
   prometheus:
     endpoint: 0.0.0.0:8889
 
-  debug:
-    verbosity: detailed
-
   otlphttp/tempo:
     endpoint: http://tempo:4318
     tls:
@@ -78,4 +75,4 @@ service:
     logs:
       receivers: [otlp]
       processors: []
-      exporters: [debug, otlphttp/loki]
+      exporters: [otlphttp/loki]

@@ -1,0 +1,131 @@
+# A held order (T-1223, Dec 2026): a delivery order has ended, it is not clear whether the food arrived, and its money
+# waits for a person at the delivery fleet. This rule emails the fleet's named person. Our own alert chat still gets
+# every 7709 line through the "Local Critical alert 77xx" rule in local-critical-log-alerts.yaml, which is not changed
+# by this file.
+#
+# HELD ORDERS ONLY. G1.Dsp writes one 7709 text for four cases. Read at G1.Dsp 3.0.0-dev.21, redacted as
+# G1.Platform.Core 3.0.0-dev.15 does it in Production (the order id and the code print, the failing fields do NOT):
+#   held order, at its end and in the hourly sweep   ... (attempts 0, code DELIVERY_NOT_READY, failingFields [redacted]).
+#   split missing                                    ... (attempts 0, code DELIVERY_SPLIT_MISSING, failingFields ...).
+#   receipt that keeps failing                       ... (attempts 5 or more, code ..., failingFields ...).
+# So the rule matches "attempts 0, code DELIVERY_NOT_READY" near the end of the WHOLE line. The 140 character cut the
+# Critical rules make would drop it, and a filter on the failing field would never match on a live box.
+#
+# LIVE FLEET ONLY. The live launch fleet is the DSP tenant localcoop (service_tenant_name). Every dev line goes to a
+# TEST address (env=test). When another live fleet joins, add it in three places: the tenant filter in the query, the
+# screen address in the "order_link" annotation, and an address of its own (README: "Held orders").
+#
+# NO ADDRESS IN THIS FILE. The two addresses come from the server's own .env. THE ";" AFTER EACH ONE MATTERS: Grafana
+# does not start when an email contact point has an empty address setting, and the setting is empty when the variable
+# is missing (an old container that was only restarted, say). With the ";" it starts, and that mail fails to send.
+# Keep every "$" (except these two) and every address-like
+# string out of the contact point settings: Grafana expands "$" there, and ops/critical-alert-proof.sh refuses any
+# "://" in a contact point that is not its own test receiver.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: local-held-orders
+    folder: Local live alerts
+    interval: 1m
+    rules:
+      - uid: local-held-order
+        title: Local held order waiting for a decision
+        condition: C
+        data:
+          - refId: A
+            # 90 minutes: the line repeats every hour while the order is held, so the alert stays open until it stops.
+            relativeTimeRange: { from: 5400, to: 0 }
+            datasourceUid: P8E80F9AEF21F6940
+            model:
+              refId: A
+              datasource: { type: loki, uid: P8E80F9AEF21F6940 }
+              queryType: instant
+              editorMode: code
+              expr: 'label_replace(sum by (deployment_environment_name, service_tenant_name, order_id) (count_over_time({service_name="dsp"} |= "DSP_RECEIPT_ISSUANCE_FAILED (7709)" |= "(attempts 0, code DELIVERY_NOT_READY, " | severity_text="Fatal" | deployment_environment_name="dev" or service_tenant_name="localcoop" | regexp `DSP_RECEIPT_ISSUANCE_FAILED \(7709\): Order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):` [90m])), "env", "test", "deployment_environment_name", "dev")'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 0s
+        # No held order is the normal state. A query that fails is a fault of the alert itself: it goes to our own
+        # alert chat, never to the fleet (the route in local-live-alerts.yaml looks for the order_id label).
+        # "Error", NOT "Alerting": once no order is held, Grafana keeps the cleared orders in memory, and with "Alerting"
+        # a failed query raises them again, so the fleet would be mailed about orders decided long ago.
+        noDataState: OK
+        execErrState: Error
+        labels:
+          team: fleet
+          severity: critical
+          alert: held-order
+        annotations:
+          summary: '{{ if index $labels "order_id" }}An order''s money is waiting for a decision: order {{ index $labels "order_id" }}{{ else }}The held-order alert itself is failing: its query to Loki did not run{{ end }}'
+          # The fleet's own screen, per tenant. The last address is used for a tenant not named here (live: none).
+          order_link: '{{ if index $labels "order_id" }}{{ $t := index $labels "service_tenant_name" }}https://{{ if eq $t "localcoop" }}fleet.the-local.one/ops{{ else if eq $t "dev1a" }}dev1a.generation.one/dsp/ops{{ else if eq $t "dev1b" }}dev1b.generation.one/dsp/ops{{ else if eq $t "demo" }}demo-dsp.the-local.one/ops{{ else }}red-fleet.the-local.one/ops{{ end }}/#/orders/{{ index $labels "order_id" }}{{ end }}'
+          description: 'A held order (7709, attempts 0, DELIVERY_NOT_READY) is emailed to the fleet''s named person; our alert chat gets the same line through the 77xx Critical rule.'
+        isPaused: false
+
+contactPoints:
+  - orgId: 1
+    name: fleet-held-orders-live
+    receivers:
+      - uid: fleet-held-orders-live-email
+        type: email
+        # No "resolved" mail: an alert that clears only means the line stopped, not that the order was dealt with.
+        disableResolveMessage: true
+        settings:
+          addresses: '$__env{HELD_ORDER_EMAIL_LIVE};'
+          subject: 'Local: money is waiting for your decision ({{ len .Alerts.Firing }} listed)'
+          message: |-
+            Money is waiting for your decision on these orders:
+            {{ range .Alerts.Firing }}
+            Order number: {{ .Labels.order_id }}
+            Open it on your fleet's screen: {{ .Annotations.order_link }}
+            {{ end }}
+            What to do for each order, today:
+            1. Open the order and reload the page.
+            2. Find out what happened first: ask the courier or the restaurant.
+            3. Open the Advanced tab, then Failure Result. "None (Clear Failure)" means delivered. Any other choice means not delivered.
+               If the screen refuses "None (Clear Failure)", stop and call Local before you change anything else.
+            4. Type a reason, press Apply, read the message and press Confirm. The decision is final.
+            If you chose not delivered: always ask Local for the co-op's full refund for this order. Your decision does not refund the customer by itself. It is safe to ask even if a refund was already made.
+            If the order had been cancelled and you chose delivered: tell Local, and refund nothing more.
+            This email lists every order still waiting. If another one starts waiting, a new list reaches you within the hour. The list also comes again every few hours until all are decided (an order you have just decided can still be on it).
+
+  - orgId: 1
+    name: fleet-held-orders-test
+    receivers:
+      - uid: fleet-held-orders-test-email
+        type: email
+        # No "resolved" mail: an alert that clears only means the line stopped, not that the order was dealt with.
+        disableResolveMessage: true
+        settings:
+          addresses: '$__env{HELD_ORDER_EMAIL_TEST};'
+          subject: 'TEST - Local: test orders are waiting for a decision ({{ len .Alerts.Firing }} listed)'
+          message: |-
+            TEST: this is a test server, not real orders.
+
+            Money is waiting for a decision on these orders:
+            {{ range .Alerts.Firing }}
+            Order number: {{ .Labels.order_id }}
+            Open it on the test fleet's screen: {{ .Annotations.order_link }}
+            {{ end }}
+            What to do for each order:
+            1. Open the order and reload the page.
+            2. Find out what happened first: ask the courier or the restaurant.
+            3. Open the Advanced tab, then Failure Result. "None (Clear Failure)" means delivered. Any other choice means not delivered.
+               If the screen refuses "None (Clear Failure)", stop and call Local before you change anything else.
+            4. Type a reason, press Apply, read the message and press Confirm. The decision is final.
+            If you chose not delivered: always ask Local for the co-op's full refund for this order. Your decision does not refund the customer by itself. It is safe to ask even if a refund was already made.
+            If the order had been cancelled and you chose delivered: tell Local, and refund nothing more.
+            This email lists every test order still waiting. If another one starts waiting, a new list comes within the hour. The list also comes again once a day.

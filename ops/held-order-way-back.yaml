@@ -1,0 +1,14 @@
+# Way back for the held-order email (README, "Held orders"). Grafana keeps a provisioned rule and contact point after
+# their file is gone. Copy this file into grafana/provisioning/alerting/ for ONE start, together with the old alerting
+# files and without local-held-order-alerts.yaml, then delete the copy.
+apiVersion: 1
+deleteRules:
+  - orgId: 1
+    uid: local-held-order
+deleteContactPoints:
+  - orgId: 1
+    uid: fleet-held-orders-live-email
+  - orgId: 1
+    uid: fleet-held-orders-test-email
+  - orgId: 1
+    uid: fleet-held-orders-live-push
