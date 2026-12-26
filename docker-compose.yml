@@ -38,7 +38,24 @@ services:
   # Protected by Pomerium - access via https://grafana.localhost
   grafana:
     container_name: grafana
-    image: grafana/grafana-oss
+    # Pinned (T-1223): recreating the container must not change the version. Compared with what the server runs before
+    # the roll-out (README, "Held orders", step 3).
+    image: grafana/grafana:12.3.0
+    # The mail key (T-1223). The image's own start script (/run.sh) stops if GF_SMTP_PASSWORD__FILE names a file it
+    # cannot read, so the variable is set here, and only when the key file is there and readable. Without it mail is
+    # switched off and Grafana starts as usual: a missing key never stops Grafana or our alerts.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        key=/etc/grafana/provisioning/secrets/smtp-key
+        if [ -f "$$key" ] && [ -r "$$key" ] && [ -s "$$key" ]; then
+          export GF_SMTP_PASSWORD__FILE="$$key"
+        else
+          export GF_SMTP_ENABLED=false
+          echo "held-order mail is OFF: no readable key file at $$key"
+        fi
+        exec /run.sh
     ports:
       - "127.0.0.1:3005:3000"
     volumes:
@@ -58,6 +75,19 @@ services:
       - GF_AUTH_DISABLE_LOGIN_FORM=true
       - GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN=false
       - GF_AUTH_DISABLE_SIGNOUT_MENU=true
+      # Mail (T-1223), for the held-order email. OFF until the server's .env says
+      # GRAFANA_SMTP_ENABLED=true AND the key file is there (see "entrypoint" above). The mail server, the login name and the two
+      # addresses come from the server's .env; none of them is in git. README, "Held orders", has the order.
+      - GF_SMTP_ENABLED=${GRAFANA_SMTP_ENABLED:-false}
+      - GF_SMTP_HOST=${GRAFANA_SMTP_HOST:-}
+      - GF_SMTP_STARTTLS_POLICY=MandatoryStartTLS
+      - GF_SMTP_USER=${GRAFANA_SMTP_USER:-}
+      - GF_SMTP_FROM_ADDRESS=no-reply@generation.one
+      - GF_SMTP_FROM_NAME=Local alerts
+      # Addresses of the fleet's named person (live) and of the tester, from the server's .env. Empty means nobody is
+      # mailed; Grafana still starts (local-held-order-alerts.yaml says why).
+      - HELD_ORDER_EMAIL_LIVE=${HELD_ORDER_EMAIL_LIVE:-}
+      - HELD_ORDER_EMAIL_TEST=${HELD_ORDER_EMAIL_TEST:-}
     restart: unless-stopped
 
   # http://localhost:9090/

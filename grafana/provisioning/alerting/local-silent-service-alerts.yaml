@@ -1,0 +1,83 @@
+# Silent service log alerts: one Grafana rule that fires when any expected live
+# service sends zero prod log lines to Loki for the configured quiet time.
+#
+# - Quiet time: ONE operational value ([26h] in count_over_time below; for: 0s).
+#   Chosen from the longest normal idle gap among active-idle services: Global NOC's
+#   daily BooksCheckService (~24h) plus a 2h margin. See README "Silent service log
+#   alerts (Local)" for per-service idle logging. dsp-coop and radiate are NOT on
+#   the list below because they log nothing when idle, so a 26h rule would page
+#   falsely on every quiet day. Local Ops confirms the 5 listed services against
+#   30-day real Loki gaps before unpausing.
+# - Expected services and boxes: ONE list in ONE place below (data, not code).
+#   Loki lines carry service_name and deployment_environment_name (plus
+#   service_tenant_name on merchant and dsp), and no host/box label today, so the
+#   box label is cosmetic per service_name (a multi-box service like merchant
+#   alerts only when all boxes of that service are silent).
+# - Fail closed: noDataState and execErrState are both Alerting. A whole-Loki
+#   outage pages ONCE (DatasourceError / DatasourceNoData, or all 5 alerts batched
+#   into one webhook POST by group_by: ['alertname', 'instance'] in
+#   local-live-alerts.yaml).
+# - Routing: label team=local-platform (no env=test) takes the live
+#   local-platform-lead route in local-live-alerts.yaml, the same contact point
+#   the money alerts in local-critical-log-alerts.yaml use.
+# - Paused until the move completes and every live box runs fb-otel-collector and
+#   ships prod lines to Loki. Switch isPaused to false on the move checklist and
+#   restart Grafana.
+# - Provisioned from file: read-only in Grafana's UI; change it here and restart
+#   Grafana only.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: local-silent-services
+    folder: Local live alerts
+    interval: 5m
+    rules:
+      - uid: local-silent-service
+        title: Local live service stopped sending logs
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: P8E80F9AEF21F6940
+            model:
+              refId: A
+              datasource: { type: loki, uid: P8E80F9AEF21F6940 }
+              queryType: instant
+              editorMode: code
+              expr: >-
+                sum by (service_name) (count_over_time({deployment_environment_name="prod", service_name=~".+"}[26h]))
+                or on (service_name) (
+                label_replace(label_replace(vector(0), "service_name", "merchant", "", ""), "box", "apt2,apt3,apt4", "", "")
+                or label_replace(label_replace(vector(0), "service_name", "merchant-coop", "", ""), "box", "srv2", "", "")
+                or label_replace(label_replace(vector(0), "service_name", "global-noc", "", ""), "box", "srv2", "", "")
+                or label_replace(label_replace(vector(0), "service_name", "dsp", "", ""), "box", "cmt", "", "")
+                or label_replace(label_replace(vector(0), "service_name", "search", "", ""), "box", "srv2", "", "")
+                )
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        # Quiet time lives in the single count_over_time range above, not in for:.
+        for: 0s
+        # Fail closed: Loki down, query error, or empty response must alert, never stay green.
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          team: local-platform
+          severity: critical
+        annotations:
+          summary: '{{ if $labels.service_name }}SILENT SERVICE: {{ $labels.service_name }} on any of {{ $labels.box }} sent no prod logs to Loki for 26h{{ else }}Loki query failed or returned nothing (check Loki and the ingest box){{ end }}'
+          description: '{{ if $labels.service_name }}Expected live service {{ $labels.service_name }} (boxes: {{ $labels.box }}; fires only when all boxes of this service are silent) sent zero prod log lines to Loki in the quiet window. First thing to check: SSH to {{ $labels.box }} and check fb-otel-collector (docker ps --filter name=otel-collector && docker logs --tail 50 fb-otel-collector), its exporter config and secret, and the service container OTEL_EXPORTER_OTLP_ENDPOINT (must point at http://fb-otel-collector:4318). Check Grafana Explore: {deployment_environment_name="prod", service_name="{{ $labels.service_name }}"}. If all 5 services alert together or this is a DatasourceNoData/DatasourceError alert, check Loki and ingest.observability.generation.one on observability first.{{ else }}Loki query failed or returned nothing (check Loki and the ingest box){{ end }}'
+        # Paused until the move finishes and all live boxes ship prod logs to Loki.
+        isPaused: true
