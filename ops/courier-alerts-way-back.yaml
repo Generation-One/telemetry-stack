@@ -1,0 +1,13 @@
+# Way back for the courier alerts (README, "Orders with no courier"). Grafana keeps a provisioned rule and contact point
+# after their file is gone. Copy this file into grafana/provisioning/alerting/ for ONE start, together with the earlier
+# alerting files and without local-courier-alerts.yaml, then delete the copy. A receiver added later under another uid
+# needs its own line here.
+apiVersion: 1
+deleteRules:
+  - orgId: 1
+    uid: local-courier-waiting
+deleteContactPoints:
+  - orgId: 1
+    uid: fleet-courier-live
+  - orgId: 1
+    uid: fleet-courier-test

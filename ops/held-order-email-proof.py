@@ -40,7 +40,11 @@ HOST = 'mail.example.invalid:587'
 RULES = 'grafana/provisioning/alerting/'
 HELD, POLICY, CRIT = RULES + 'local-held-order-alerts.yaml', RULES + 'local-live-alerts.yaml', RULES + 'local-critical-log-alerts.yaml'
 HELD_TITLE = 'Local held order waiting for a decision'
+PATCHED = (HELD, POLICY, CRIT)   # the alerting files a switch-off may change (courier-alert-email-proof.py adds its own)
 WAYBACK = 'ops/held-order-way-back.yaml'
+# T-1224: the 7708 lines below now also send the courier list. That is another rule's email, judged by
+# courier-alert-email-proof.py, so it is left out of what is counted here.
+COURIER_SUBJECT = 'without a courier'
 
 # ---------------------------------------------------------------- the made-up lines
 T7709 = ('DSP_RECEIPT_ISSUANCE_FAILED (7709): Order {id}: DSP delivery receipt issuance failed or is held and needs manual review; '
@@ -299,14 +303,14 @@ def start_grafana(v, work, net, settings, compose_text, data):
 def start_variant(v, base, net, data_from, volume=None):
     change, settings, mode, _ = VARIANTS[v]
     work = os.path.join(base, v)
-    files = {p: open(os.path.join(REPO, p)).read() for p in (HELD, POLICY, CRIT, 'docker-compose.yml', WAYBACK)}
+    files = {p: open(os.path.join(REPO, p)).read() for p in PATCHED + ('docker-compose.yml', WAYBACK)}
     if change: change(files)
     # "lost" proves what a failed query does after a cleared order has left its group, which takes one group interval:
     # 5 minutes here instead of the shipped hour. The hour itself is proved by "digest".
     if mode == 'lost': files[POLICY] = cut(files[POLICY], LIVE_SLOT, LIVE_SLOT.replace('1h', '5m'))
     prov = work + '/provisioning'
     shutil.copytree(os.path.join(REPO, 'grafana/provisioning'), prov, ignore=shutil.ignore_patterns('secrets'))
-    for p in (HELD, POLICY, CRIT):
+    for p in PATCHED:
         write(os.path.join(prov, os.path.relpath(p, 'grafana/provisioning')), files[p])
     write(prov + '/secrets/local-live-alerts-webhook-url', 'http://chat-%s:8080/cgi-bin/alert' % v)
     if settings in ('full', 'no-address'):
@@ -466,7 +470,8 @@ def judge(v, base, net, up, since=None, before=()):
         p = subprocess.run(DOCKER + ['logs', name], capture_output=True, text=True)
         if 'held-order mail is OFF' not in p.stdout + p.stderr: bad.append('no "held-order mail is OFF" line in the log')
     chat, every = chat_alerts(base, v), mails(v, net)
-    bad += stranger_faults(every, since)
+    bad += stranger_faults(every, since)   # every mail: a stranger must get none of the courier rule's either
+    every = [m for m in every if COURIER_SUBJECT not in m['subject']]
     got = [m for m in every if not strangers([m])]   # from here on only mail to the fleet's person or the tester counts
     fleet_in_chat = [a for a in chat if a['labels'].get('team') == 'fleet']
     if mode == 'broken' and not fleet_in_chat: bad.append('our chat did not hear that the held rule fails')
@@ -541,6 +546,20 @@ def many(net, loki, batch, up, since):
         if up[v]: res[v][0].extend(stranger_faults(mails(v, net), since.get(v)))
     return res, start
 
+def start_loki(base, net):
+    write(os.path.join(base, 'loki-config.yaml'), open(os.path.join(REPO, 'loki-config.yaml')).read())
+    if d('network', 'inspect', net, '--format', '{{.Internal}}') != 'true': raise SystemExit('NOT RUN: the network is not internal')
+    d('run', '-d', '--name', TAG + '-loki', '--network', net, '--network-alias', 'loki', '--label', TAG, '--memory', '768m',
+      '--tmpfs', '/tmp/loki:rw,mode=1777,size=300m', '-v', base + '/loki-config.yaml:/etc/loki/local-config.yaml:ro',
+      LOKI_IMAGE, '-config.file=/etc/loki/local-config.yaml')
+    loki = ip(TAG + '-loki', net)
+    for _ in range(60):
+        try:
+            if http('http://%s:3100/ready' % loki, timeout=3)[0] == 200: return loki
+        except Exception:
+            time.sleep(2)
+    raise SystemExit('NOT RUN: loki never became ready')
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only'); ap.add_argument('--batch', type=int, default=5); ap.add_argument('--data-from'); ap.add_argument('--keep', action='store_true')
@@ -572,19 +591,7 @@ def main():
         for n, batch in enumerate(batches):
             clean(net)
             d('network', 'create', '--internal', net)
-            write(os.path.join(base, 'loki-config.yaml'), open(os.path.join(REPO, 'loki-config.yaml')).read())
-            if d('network', 'inspect', net, '--format', '{{.Internal}}') != 'true': raise SystemExit('NOT RUN: the network is not internal')
-            d('run', '-d', '--name', TAG + '-loki', '--network', net, '--network-alias', 'loki', '--label', TAG, '--memory', '768m',
-              '--tmpfs', '/tmp/loki:rw,mode=1777,size=300m', '-v', base + '/loki-config.yaml:/etc/loki/local-config.yaml:ro',
-              LOKI_IMAGE, '-config.file=/etc/loki/local-config.yaml')
-            loki = ip(TAG + '-loki', net)
-            for _ in range(60):
-                try:
-                    if http('http://%s:3100/ready' % loki, timeout=3)[0] == 200: break
-                except Exception:
-                    time.sleep(2)
-            else:
-                raise SystemExit('NOT RUN: loki never became ready')
+            loki = start_loki(base, net)
             for v in batch:
                 start_variant(v, os.path.join(base, str(n)), net, a.data_from)
             up = {v: wait_up(v, net) for v in batch}

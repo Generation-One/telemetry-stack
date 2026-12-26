@@ -14,11 +14,12 @@ import sys
 
 # HOW LONG a line keeps its alert open (minutes), by code (T-1223, 23 Dec 2026). A code whose service repeats the line while
 # the state holds needs a window longer than the repeat, so the alert stays one open alert until the state clears.
-# Read at G1.Dsp 3.0.0-dev.21: 7701-7707 and 7709 repeat hourly; 7708 every 5 minutes. 7710 (order-state webhook) repeats
+# Read at G1.Dsp 3.0.0-dev.21: 7701-7707 and 7709 repeat hourly; 7708 every 5 minutes. 7713 (no courier to ask, G1.Dsp
+# PR #88, T-1224) repeats every 5 to 6 minutes. 7710 (order-state webhook) repeats
 # hourly on G1.Dsp main (not in a tagged build yet), but its text carries the age in minutes and the attempt count before
 # character 140, so each repeat is a new alert: a longer window would only stack copies, and it keeps 5 minutes. Every
 # other code, and a line with no code, keeps 5 minutes too.
-WINDOWS = {'77xx': [('770[1-7]|7709', 90), ('7708', 12)]}
+WINDOWS = {'77xx': [('770[1-7]|7709', 90), ('7708|7713', 12)]}
 DEFAULT_WINDOW = 5
 
 # (block, what, EventId range, classes, code pattern). A class is matched as the END of scope_name, so a bare class name also
@@ -34,7 +35,7 @@ BLOCKS = [
  ('76xx', 'Merchant Hub alerts (co-op order notice, pending payment, documents, erasure relay)', '76xx',
   ['LoggingHubCoopNoticeAlerts', 'PendingPaymentCheckGuard', 'CoopOrderNotificationWorker', 'LoggingHubErasureAlerts',
    'G1.Merchant.Hub.Domains.Documents.RestaurantDocumentService'], '76..'),
- ('77xx', 'DSP operator alerts (platform pricing, refund credit notes, receipts, re-offer cap, order-state webhook)', '77xx',
+ ('77xx', 'DSP operator alerts (platform pricing, refund credit notes, receipts, re-offer cap, no courier to ask, order-state webhook)', '77xx',
   ['LoggingPlatformPricingAlerts', 'LoggingDspRefundAlerts', 'LoggingDispatchAlerts', 'LoggingDspReceiptAlerts',
    'LoggingDspOrderWebhookAlerts',
    'G1.Dsp.Domains.Dispatch.Providers.Pricing.PlatformPriceProvider', 'G1.Dsp.Domains.Documents.DspDocumentService'], '77..'),
@@ -129,7 +130,7 @@ out = ["""# Critical log alerts (T-1219, Dec 2026; reworked in T-1220 for Core 3
 # - The sixth rule also takes any other Fatal line (no 73xx-79xx code, class unknown), so nothing Critical goes unseen.
 # - Fires at once per distinct line (the text without its thread number and without a leading "NAME (code): ", cut at 140
 #   characters) and clears itself once no such line is left in the window: 5 minutes, except the DSP codes that repeat
-#   while the state holds (90 minutes for 7701-7707 and 7709; 12 minutes for 7708; see WINDOWS in the generator).
+#   while the state holds (90 minutes for 7701-7707 and 7709; 12 minutes for 7708 and 7713; see WINDOWS in the generator).
 #   A "resolved" message means the line left the window, NOT that the problem is fixed.
 # - Dev servers (deployment_environment_name="dev") get env=test, so they take the test-box route: same contact point,
 #   repeat once a day. Any other environment carries no env label and takes the live route (4-hourly).
