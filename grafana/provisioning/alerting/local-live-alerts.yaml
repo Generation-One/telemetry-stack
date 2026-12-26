@@ -83,7 +83,16 @@ groups:
           severity: warning
         annotations:
           summary: '{{ $labels.kind }} on {{ $labels.box }} reports Unhealthy: {{ $labels.instance }}'
-          description: 'Its health route says overallStatus Unhealthy for 15 minutes or more. Read the body (curl the instance) to see which check fails. Known, accepted reasons are silenced by check name in blackbox/blackbox.yml; this is something else. Local Ops looks.'
+          description: >-
+            For 15 minutes or more this server has said it is Unhealthy (Eat Me's server: anything but Healthy, so Degraded too).
+            FIRST: open the address above in a browser and find the checks whose status is not Healthy.
+            COOP_SUBSCRIBED at a restaurant: its server missed its last contact with the co-op. Check that the co-op answers
+            (https://merchant-mt.generation.one/api/discovery), then open the restaurant's screen at #/merchant-coop/manage and
+            press Sync, or save the co-op entry again. That clears it; by itself it can stay for up to 6 hours.
+            DSP_AUTH_CHECK at a restaurant: its delivery company refuses it or is not linked, so customers may get no delivery.
+            Look at https://fleet.the-local.one/api/health/status next.
+            Anything else: Local Ops looks. Reasons we accept are silenced by check name in blackbox/blackbox.yml.
+            NOT COVERED: a delivery company that has lost its co-op while both servers run says only Degraded, and no alert tells you.
         isPaused: false
 
   # The test box (dev1). Same contact point, but its alerts repeat only every 24 hours (see the policy below),

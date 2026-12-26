@@ -132,6 +132,34 @@ modules:
           (!has(i.isRequired) || i.isRequired) && (!has(i.status) || i.status == "Unhealthy") &&
           !(has(i.id) && (i.id == "COOP_SUBSCRIBED" || i.id == "CUSTOMER_ENABLED")))))
 
+  # ---- 3.x servers after the live move (T-1224, 24 Dec 2026): their health route sends no errorCode, so a silence here
+  # goes by check name only, and it is for a server that is empty ON PURPOSE. Never for one that trades.
+
+  # The store reviewers' Hub: take-away only, so it never has a delivery company (DSP_AUTH_CHECK). Nothing else is silenced.
+  health_hub_no_dsp:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        !has(body.overallStatus) || (body.overallStatus == "Unhealthy" &&
+        (!has(body.items) || size(body.items) == 0 || body.items.exists(i,
+          (!has(i.isRequired) || i.isRequired) && (!has(i.status) || i.status == "Unhealthy") &&
+          !(has(i.id) && i.id == "DSP_AUTH_CHECK"))))
+
+  # A restaurant that takes orders: anything but Healthy fails, Degraded too, because a 3.x Hub that has lost its co-op or is
+  # refused by its delivery company says only Degraded. NOT for a DSP: it syncs its co-op entry only when a person saves it or
+  # presses Sync, so a healthy one reads Degraded from 18 hours later on. DSPs use health_strict.
+  health_trading:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_json_matches_cel: >-
+        !has(body.overallStatus) || body.overallStatus != "Healthy"
+
   # 3.x services' readiness route (a 503 there means not ready). Used for the test box's NOC, both co-ops and Search.
   health_ready:
     prober: http
