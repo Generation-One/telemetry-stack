@@ -22,8 +22,6 @@ data:
         endpoint: http://{{ include "telemetry.fullname" . }}-loki:3100/otlp
       prometheus:
         endpoint: 0.0.0.0:8889
-      debug:
-        verbosity: detailed
       otlphttp/tempo:
         endpoint: http://{{ include "telemetry.fullname" . }}-tempo:4318
         tls:
@@ -59,7 +57,7 @@ data:
         logs:
           receivers: [otlp]
           processors: []
-          exporters: [debug, otlphttp/loki]
+          exporters: [otlphttp/loki]
 ---
 apiVersion: apps/v1
 kind: Deployment

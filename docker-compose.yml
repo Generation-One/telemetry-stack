@@ -65,6 +65,8 @@ services:
       - GF_SERVER_ROOT_URL=https://${GRAFANA_DOMAIN:-grafana.localhost}
       - GF_SERVER_DOMAIN=${GRAFANA_DOMAIN:-grafana.localhost}
       - GF_SERVER_SERVE_FROM_SUB_PATH=false
+      # Alert history quotes the start of the log line that raised an alert: same keeping time as logs.
+      - GF_UNIFIED_ALERTING_STATE_HISTORY_ANNOTATIONS_MAX_AGE=30d
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_USERS_AUTO_ASSIGN_ORG=true
       - GF_USERS_AUTO_ASSIGN_ORG_ROLE=Admin
@@ -199,6 +201,9 @@ services:
       - "4317:4317"   # OTLP gRPC receiver
       - "4318:4318"   # OTLP http receiver
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
       
 volumes:
   grafana_storage:
