@@ -1,0 +1,9 @@
+# The fleet's duty person is NOT SET UP on their phone (T-1224). docker-compose.yml puts grafana/fleet-person/pushover.yaml
+# in this file's place when the server's .env says so. Grafana keeps a contact point after the file that made it is gone, so
+# this file takes the phone entries out again. The mail entries stay. On a server that never had them it does nothing.
+apiVersion: 1
+deleteContactPoints:
+  - orgId: 1
+    uid: fleet-courier-live-push
+  - orgId: 1
+    uid: fleet-held-orders-live-push

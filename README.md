@@ -385,6 +385,44 @@ Grafana keeps a provisioned rule and contact point after their file is gone. Put
 
 `python3 ops/courier-alert-email-proof.py` (same needs as the held-order proof; about 40 minutes) starts throwaway Grafana 12.3.0, Loki, a mail catcher and a chat receiver with no route out, pushes made-up lines and prints who got what. Like that one, it pushes nothing until Grafana uses the routing from the files, is red for a run where that is not shown, and keeps each run's log, mails and chat messages in the folder it prints. It also shows the person being reached another way after only the contact point changed.
 
+### The fleet's duty person on their phone
+
+Added 24 Dec 2026 (T-1224). The mail account sends 300 a day for everything and these alerts alone can use most of it, so the live fleet's person can get them on their phone as well (Pushover). **The mail stays as it is, and so does our chat.**
+
+| Alert | On the phone |
+|---|---|
+| An order no courier can take (7713, 7708) | **rings** until acknowledged; again with every new list (every 30 minutes) |
+| A held order (7709) | an ordinary message, with the same timing as its mail |
+| Test servers, the demo fleet, other fleets | nothing |
+
+**No order leaves by phone:** the message says how many orders, what to do and the fleet screen (`fleet.the-local.one/ops`). Which orders is in the mail and on the screen. Grafana adds a link to our alert screen, which cannot be turned off. No name, address or phone number.
+
+**Set up** (after "Held orders" and "Orders with no courier" are in; our own person below need not be set up, and both may be the same human with the same key):
+
+0. On the alert server copy `docker-compose.yml`, the whole of `grafana/provisioning/alerting/` and `grafana/fleet-person/`.
+1. In `grafana/provisioning/secrets/` (both `root:root`, `0640`): our application token in `duty-person-sender`, and their Pushover user key in **`fleet-person-to.new`**. Not in `fleet-person-to` yet.
+2. **Prove the key with one message. Only a key Pushover accepts goes into the live file.** Tell the person first: their phone rings.
+   ```bash
+   sudo bash -c 'cd /opt/telemetry-stack/grafana/provisioning/secrets
+     ans=$(printf "data-urlencode = \"user=%s\"\ndata-urlencode = \"token=%s\"\n" "$(tr -d "[:space:]" < fleet-person-to.new)" "$(tr -d "[:space:]" < duty-person-sender)" |
+       curl -sS -m 30 -K - --data-urlencode "message=A test from Local, no order. Please say when this arrived." -d priority=2 -d retry=60 -d expire=600 https://api.pushover.net/1/messages.json)
+     case "$ans" in
+       *"\"status\":1"*) mv fleet-person-to.new fleet-person-to && echo "PASS: sent, and the key is in the live file" ;;
+       *) echo "STOP: not accepted, the live file is unchanged. Pushover said: ${ans:-nothing}"; exit 1 ;;
+     esac'
+   ```
+   `PASS`: the person says when it arrived; write that time down. **`STOP`: go no further.** The reason is in the line on your screen (a wrong user key, or our token); tell the Platform lead, fix it, and do not send the same key again and again. This shows their key, our token and their phone, not Grafana's way there, which only the proof below shows.
+3. `.env`: `FLEET_PERSON_CONTACTS=./grafana/fleet-person/pushover.yaml`
+4. `sudo docker compose up -d --no-deps --force-recreate --pull never grafana`; `sudo docker logs grafana 2>&1 | grep 'fleet person'` says `fleet person: ON`; `sudo docker exec grafana grafana server -v` says 12.3.0 before and after.
+
+- **Not set up:** as before. **A key missing:** as before for mail and chat; the log says `NOT REACHED`, and Pushover refuses each try (it still receives the message). **A wrong key:** as before for mail and chat. At set-up step 2 catches it, on the screen. A key that stops working **later** shows only in Grafana's log (`sudo docker logs grafana 2>&1 | grep -i pushover`; `ON` cannot tell): nothing watches it, so run step 2 again now and then.
+- **A missing or wrong key is tried again at every step** (every 5 minutes for the courier list). Pushover blocks for a while an address that keeps sending requests it refuses (pushover.net/api), and our own person's messages leave from the same server: fix the key, or take the line out of `.env`.
+- **To change a key:** steps 1 and 2 with the new one, then `sudo docker restart grafana`.
+- **Another way instead of Pushover:** edit `grafana/fleet-person/pushover.yaml` (or name another file in `.env`), keep names and uids, **put no order number or order link in the text**, and **keep `disableResolveMessage: true`**: with it off, a way that fails at its "it is over" message holds the finished orders in the mail's group, and the next order's mail waits for the next step (an hour for held orders).
+- **Pushover's free limit** is 10,000 messages a month for the account that owns our application, shared by everything we send (pushover.net/api, read 24 Dec). One list every 30 minutes all month is about 1,440.
+- **Way back:** take the line out of `.env` and run step 4's command: the phone entries are removed, the mail entries stay. Do this **before** going back on the courier or held-order alerts. Never delete `local-fleet-person.yaml` under this `docker-compose.yml`: the container then cannot start.
+- **Proof:** `python3 ops/fleet-person-proof.py` (as for `ops/duty-person-proof.py`, which it builds on; about an hour, never timed). Like it, it pushes no line until Grafana uses the routing from the files, is red for a run where that is not shown, and keeps what each run did in the folder it prints.
+
 ## A person as second receiver of our own alerts (Local)
 
 Added 24 Dec 2026 (T-1224). Every alert about Local's live services reached one place, the Platform lead's chat, on the Arc host: with that host down, nobody heard. **One person** can now be rung too, on their phone (Pushover), on a way that does not touch that host. The rule (Mai, 24 Dec):

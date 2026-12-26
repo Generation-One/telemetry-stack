@@ -11,3 +11,5 @@ deleteContactPoints:
     uid: fleet-courier-live
   - orgId: 1
     uid: fleet-courier-test
+  - orgId: 1
+    uid: fleet-courier-live-push

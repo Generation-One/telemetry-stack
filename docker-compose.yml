@@ -55,6 +55,20 @@ services:
           export GF_SMTP_ENABLED=false
           echo "held-order mail is OFF: no readable key file at $$key"
         fi
+        # The fleet's duty person on their phone, beside the mail (T-1224; README, "The fleet's duty person on their
+        # phone"). Their own key is fleet-person-to; our sending token is duty-person-sender. A missing or blank key gives
+        # "not-set": Grafana starts and mails as before.
+        fleet=/etc/grafana/provisioning/secrets/fleet-person-to
+        FLEET_PERSON_TO=""
+        if [ -f "$$fleet" ] && [ -r "$$fleet" ]; then FLEET_PERSON_TO="$$(tr -d '[:space:]' < "$$fleet")"; fi
+        if [ -z "$$FLEET_PERSON_CONTACTS" ]; then
+          echo "fleet person: OFF, .env does not set FLEET_PERSON_CONTACTS; mail only"
+        elif [ -z "$$FLEET_PERSON_TO" ] || ! grep -qs '[^[:space:]]' /etc/grafana/provisioning/secrets/duty-person-sender; then
+          echo "fleet person: NOT REACHED by phone, fleet-person-to or duty-person-sender is missing or blank; mail as before"
+        else
+          echo "fleet person: ON"
+        fi
+        export FLEET_PERSON_TO="$${FLEET_PERSON_TO:-not-set}"
         # A person as second receiver of our own alerts (T-1224; README, "A person as second receiver"). The two values
         # are read here, and a missing, unreadable or blank file gives "not-set": Grafana starts and our chat is told as
         # before, only the person is not reached, and the log says so.
@@ -97,6 +111,13 @@ services:
       - "127.0.0.1:3005:3000"
     volumes:
       - grafana_storage:/var/lib/grafana
+      # The fleet's duty person on their phone (T-1224): as below, for the fleet. The default file takes the entries out.
+      - type: bind
+        source: ${FLEET_PERSON_CONTACTS:-./grafana/provisioning/alerting/local-fleet-person.yaml}
+        target: /etc/grafana/provisioning/alerting/local-fleet-person.yaml
+        read_only: true
+        bind:
+          create_host_path: false
       - ./grafana/provisioning:/etc/grafana/provisioning
       # The person as second receiver (T-1224): the server's .env names the real contact points and they take the
       # place of the "not set up" file. A name with no file behind it stops "docker compose up" instead of mounting
@@ -139,6 +160,8 @@ services:
       - GF_SMTP_USER=${GRAFANA_SMTP_USER:-}
       - GF_SMTP_FROM_ADDRESS=no-reply@generation.one
       - GF_SMTP_FROM_NAME=Local alerts
+      # Only so that the start script can say in the log whether their phone is set up (T-1224).
+      - FLEET_PERSON_CONTACTS=${FLEET_PERSON_CONTACTS:-}
       # Addresses of the fleet's named person (live) and of the tester, from the server's .env. Empty means nobody is
       # mailed; Grafana still starts (local-held-order-alerts.yaml says why).
       - HELD_ORDER_EMAIL_LIVE=${HELD_ORDER_EMAIL_LIVE:-}
