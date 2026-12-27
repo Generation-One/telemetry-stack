@@ -617,6 +617,19 @@ Added December 2026, after prod Loki received no lines from `merchant-coop`, `gl
 - **Expected services and boxes (ONE list in the rule):** `merchant` (`apt2,apt3,apt4`), `merchant-coop` (`srv2`), `global-noc` (`srv2`), `dsp` (`cmt`), `search` (`srv2`). `dsp-coop` and `radiate` are NOT watched by this rule because they log nothing when idle; nothing notices if those two stop sending logs (their front doors are probed by `local-probes` and Radiate by the heartbeat watcher). The `box` label is cosmetic (Loki has no box label): `merchant` (`apt2`, `apt3`, `apt4`) is one `service_name`, so the rule fires only when all boxes of that service are silent; a lost collector on one `apt` box is invisible. Live lines carry `service_name` and `deployment_environment_name` (and `service_tenant_name` on `merchant` and `dsp`). A service absent from that list will not alert when silent; add or remove a service by editing one `label_replace(vector(0), ...)` line in the file and restarting Grafana.
 - **Fail closed and routing:** `noDataState: Alerting` and `execErrState: Alerting`. Label `team: local-platform` (no `env: test`) routes through `local-live-alerts.yaml` to the `local-platform-lead` contact point on the 4-hourly live route (same contact point as the money alerts). Because the rule carries no `instance` label and the policy groups by `['alertname', 'instance']`, a whole-Loki outage pages once (either one `DatasourceError`/`DatasourceNoData` alert or one webhook POST batching all 5 silent services).
 
+## A service that keeps answering 503 (Local)
+
+Added 27 Dec 2026 (after launch, T-1222). Written; **not run**. A store fault that is thought to be short answers 503 with `Retry-After: 60` and logs an Error, not a Critical, so nothing told anyone while a service did that for an hour.
+
+- **Rule:** `grafana/provisioning/alerting/local-service-503-alerts.yaml`, uid `local-service-503`. It counts the line Platform Core writes for every answer of 500 or above, `HTTP <method> <route> -> 503 failed: ...`, per service, environment and tenant.
+- **When it rings:** 3 or more such answers in **each** of six 2-minute stretches in a row: more than one a minute, for over 10 minutes. One caller waiting the 60 seconds it was told gives 2 a stretch and never rings. A service that says "not ready" rings with no customer at all, from its own image health check. A restart is over long before.
+- **Who hears:** our own alert chat (`team=local-platform`, the live route, again every 4 hours). Nobody's phone. Test servers (`deployment_environment_name="dev"`) are not counted.
+- **"Resolved"** comes about 15 to 22 minutes after the 503s stop or become rare. It does not mean the cause is fixed.
+- **Not seen:** Radiate; the delivery co-op (`dsp-coop`) writes no request line, so only its own "refusing the request with 503" Error counts (change the rule when it gets the line); a 503 from Traefik or nginx in front of a stopped service ("not answering" above has that); a fault on a rarely used call (fewer than 3 in a stretch); a service whose logs do not reach Loki.
+- **Paused** (`isPaused: true`). After the move, once each moved server's lines are seen in Loki: set `isPaused: false` in the file on the alert server, `sudo docker restart grafana`, and read in Grafana that the rule is healthy. **Way back:** `isPaused: true` again and restart Grafana. Taking the rule out for good needs a `deleteRules` entry for its uid: Grafana keeps a provisioned rule when its file goes.
+- **Before planned work** that answers 503 for long, set a silence on the rule's name.
+- **Proof:** `python3 ops/service-503-proof.py` on a box with Docker (on build1 inside Docker's network namespace). Never run yet.
+
 ## License
 
 MIT

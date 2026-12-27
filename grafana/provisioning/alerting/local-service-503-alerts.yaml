@@ -1,0 +1,91 @@
+# A service that keeps answering 503 (after launch, Dec 2026, T-1222). A store fault that is thought short answers 503
+# with "Retry-After: 60" and logs an Error, not a Critical, so no rule rang while a service did that for an hour.
+#
+# THE LINE (G1.Platform.Core, RequestLoggingMiddleware: every answer of 500 or above, at Warning):
+#   "(<thread>) HTTP <method> <route template> -> 503 failed: <exception type, or (no exception)>"
+# Written by merchant, merchant-coop, dsp, global-noc and search. Successful requests are not logged there, so there is
+# no "share of all answers": this rule counts 503 answers.
+# The DSP Co-op writes no request line. For it, and ONLY for it, the Error "refusing the request with 503" counts
+# (elsewhere that Error sits beside the request line and would count one caller twice). WHEN THE DSP CO-OP GETS THE
+# REQUEST LINE, remove the second pattern.
+#
+# WHAT RINGS: in EACH of the six 2-minute stretches of the last 12 minutes, 3 or more 503 answers from one service (and
+# tenant). So: more than one a minute, for over 10 minutes. One caller who waits the 60 seconds it was told gives 2 in a
+# stretch and never rings. A service that says "not ready" rings with no customer at all: its image health check asks
+# /health/ready every 30 seconds. A restart is over long before 12 minutes.
+# NOT SEEN: fewer than 3 in any one stretch, so a rarely used call that fails on a quiet evening does not ring.
+#
+# The 10 minutes are in the query, not in "for:", so a Grafana restart does not start them again.
+# The last line of the query ("... * 0") keeps a service's series for 30 minutes after its last 503, so it goes to 0
+# instead of vanishing: a series that vanishes is resolved after 2 rounds, whatever "keepFiringFor" says.
+#
+# NOT dev: deployment_environment_name="dev" is left out of the query. A line with no environment still counts.
+# WHO: our own alert chat only (team=local-platform, routed in local-live-alerts.yaml). The duty person is not rung from
+# here; the probe rules in local-person-alerts.yaml ring for what an order needs.
+# SHIPPED PAUSED: the live servers still run 2.x. Unpause after the move (README, "A service that keeps answering 503").
+# Provisioned from file: read-only in Grafana's UI; change it here and restart Grafana only.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: local-503-answers
+    folder: Local live alerts
+    interval: 1m
+    rules:
+      - uid: local-service-503
+        title: Local service keeps answering 503
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: P8E80F9AEF21F6940
+            model:
+              refId: A
+              datasource: { type: loki, uid: P8E80F9AEF21F6940 }
+              queryType: instant
+              editorMode: code
+              expr: |-
+                (
+                  (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m])) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 2m)) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 4m)) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 6m)) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 8m)) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 10m)) >= 3)
+                )
+                or (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [30m])) * 0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 0s
+        # After a quiet patch the six stretches must fill again (12 minutes), so anything under about 12 minutes here would
+        # send "resolved" and ring again. 15 rides out about 3 quiet minutes; "resolved" comes 15 to 22 minutes after the end.
+        keepFiringFor: 15m
+        # No 503 anywhere for 30 minutes is the healthy state.
+        noDataState: OK
+        # "Error": a query that cannot run says so (DatasourceError, to our chat). NOT "Alerting", which would ring for
+        # services that had a few 503s and are fine. NOT "KeepLast", which hides a failing rule.
+        execErrState: Error
+        labels:
+          team: local-platform
+          severity: critical
+        annotations:
+          summary: '{{ if index $labels "service_name" }}{{ index $labels "service_name" }}{{ if index $labels "service_tenant_name" }} / {{ index $labels "service_tenant_name" }}{{ end }} ({{ index $labels "deployment_environment_name" }}) has kept answering 503 for over 10 minutes{{ else }}The 503 alert itself is failing: its query to Loki did not run{{ end }}'
+          description: >-
+            More than one 503 answer a minute for over 10 minutes. In Grafana Explore, Loki:
+            {service_name="{{ index $labels "service_name" }}"} |~ "-> 503|with 503" shows which calls and why.
+            /health/ready lines alone mean the service says it is not ready: look at its database and its own checks.
+            "resolved" means the 503 answers stopped or became rare, not that the cause is fixed.
+            Before planned work, set a silence on this rule.
+        isPaused: true
