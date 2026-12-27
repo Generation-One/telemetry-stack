@@ -7,7 +7,7 @@ Throwaway containers only, on a Docker network with NO ROUTE OUT; made-up lines 
   query  the rule's own query, read from the YAML file, asked of a throwaway Loki: who rings, who is quiet (a 0), who
          is not there at all. Then one protection at a time is cut out of the query, and the named cases must come out
          WRONG (that is the red).
-  loads  Grafana starts with the shipped folder and reads the rule back: paused, keepFiringFor 15m, Error, our team.
+  loads  Grafana starts with the shipped folder and reads the rule back: paused, keepFiringFor 17m, Error, our team.
   fires  the rule unpaused: a steady fault reaches the stand-in for our alert chat with the service's name, a lone
          caller does not; then Loki is stopped and the chat hears DatasourceError.
 
@@ -18,8 +18,10 @@ addresses), as the other proofs here. Docker and Grafana helpers are those of he
 
 usage: service-503-proof.py [--only query,loads,fires] [--keep] [--save DIR]
 Exit 0 only when every part ran and behaved as wanted. A part that was not run is listed as NOT RUN.
+Stopped by TERM (a plain `timeout`) or Ctrl-C it removes its containers and its network (unless --keep), lists what did
+not run and exits 143 or 130. Nothing can do that after a KILL: then remove what has the label t1222-503.
 """
-import argparse, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse
+import argparse, importlib.util, json, os, re, shutil, signal, subprocess, sys, tempfile, time, urllib.error, urllib.parse
 
 
 def load(name, file):
@@ -41,6 +43,13 @@ READY = '(7) HTTP GET /health/ready -> 503 failed: (no exception)'
 REFUSED = '(12) Signing store fault during Read (Timeout); refusing the request with 503'
 COOP_REFUSED = ('(12) DSPCOOP_SIGNING_STORE_UNAVAILABLE (7951): Signing store fault during Read (Timeout); '
                 'refusing the request with 503')
+# The merchant co-op. Its real lines from G1.Coop.Common carry no "(<thread>)" at the start; push() needs one, and the
+# query does not look at it. OUTSIDE and MISCONFIG have no request line beside them; INSIDE has one.
+OUTSIDE = ('(12) Membership store fault during PartyNetworkDiscoveryLookup (Timeout, TimeoutException); '
+           'refusing the request with 503')
+MISCONFIG = ('(12) Server misconfiguration: Party("[redacted]") cannot verify the caller because the co-op has no valid '
+             'signed NOC key record (SIGNED_RECORD_SUPERSEDED: [redacted]); answering 503')
+INSIDE = '(12) Membership store fault during SubscribedMerchantInit (Timeout, TimeoutException); refusing the request with 503'
 
 
 def every(per_stretch, stretches, from_seconds=0):
@@ -49,22 +58,39 @@ def every(per_stretch, stretches, from_seconds=0):
             for k in range(stretches) for i in range(per_stretch)]
 
 
+def edges(stretches):
+    """Ages in seconds: 3 lines in each of `stretches` stretches, as close together as they can be: the newest stretch has
+    them at its start, the oldest at its end. 6 stretches = 8 min 28 s from first to last line, 7 = 10 min 28 s."""
+    last = 120 * (stretches - 1)
+    return [106, 110, 114] + [120 + age for age in every(3, stretches - 2)] + [last + 6, last + 10, last + 14]
+
+
+# One call of our own .NET client: 4 lines within 3 seconds, once in each stretch.
+RETRIES = [120 * k + 60 + i for k in range(7) for i in range(4)]
+
+
 # name (used as the made-up tenant): (service, environment, [(line, ages)], what the query must give)
 CASES = {
-    'steady':          ('merchant', 'prod', [(REQUEST % 503, every(3, 6))], 'rings'),
+    'steady':          ('merchant', 'prod', [(REQUEST % 503, every(3, 7))], 'rings'),
+    'one-retrying':    ('merchant', 'prod', [(REQUEST % 503, RETRIES)], 'rings'),
+    'over-ten':        ('merchant', 'prod', [(REQUEST % 503, edges(7))], 'rings'),
     'not-ready':       ('search', 'prod', [(READY, every(4, 8))], 'rings'),
-    'no-environment':  ('dsp', None, [(REQUEST % 503, every(3, 6))], 'rings'),
-    'coop-error-line': ('dsp-coop', 'prod', [(COOP_REFUSED, every(3, 6))], 'rings'),
+    'no-environment':  ('dsp', None, [(REQUEST % 503, every(3, 7))], 'rings'),
+    'coop-error-line': ('dsp-coop', 'prod', [(COOP_REFUSED, every(3, 7))], 'rings'),
+    'mcoop-store':     ('merchant-coop', 'prod', [(OUTSIDE, every(3, 7))], 'rings'),
+    'mcoop-misconfig': ('merchant-coop', 'prod', [(MISCONFIG, every(3, 7))], 'rings'),
+    'mcoop-2log':      ('merchant-coop', 'prod', [(REQUEST % 503, every(2, 8)), (INSIDE, every(2, 8))], 'zero'),
     'one-caller':      ('merchant', 'prod', [(REQUEST % 503, every(2, 8))], 'zero'),
     'one-caller-2log': ('merchant', 'prod', [(REQUEST % 503, every(2, 8)), (REFUSED, every(2, 8))], 'zero'),
     'restart':         ('global-noc', 'prod', [(REQUEST % 503, [5 + 5 * i for i in range(30)])], 'zero'),
-    'one-quiet-gap':   ('merchant', 'prod', [(REQUEST % 503, every(3, 2) + every(3, 3, 360))], 'zero'),
+    'one-quiet-gap':   ('merchant', 'prod', [(REQUEST % 503, every(3, 2) + every(3, 4, 360))], 'zero'),
     'eight-minutes':   ('merchant', 'prod', [(REQUEST % 503, every(3, 4))], 'zero'),
-    'stopped':         ('merchant', 'prod', [(REQUEST % 503, every(3, 6, 960))], 'zero'),
-    'long-gone':       ('merchant', 'prod', [(REQUEST % 503, every(3, 6, 2100))], 'absent'),
-    'dev-box':         ('merchant', 'dev', [(REQUEST % 503, every(5, 6))], 'absent'),
-    'error-line-only': ('merchant', 'prod', [(REFUSED, every(5, 6))], 'absent'),
-    'a-500':           ('merchant', 'prod', [(REQUEST % 500, every(5, 6))], 'absent'),
+    'eight-at-edges':  ('merchant', 'prod', [(REQUEST % 503, edges(6))], 'zero'),
+    'stopped':         ('merchant', 'prod', [(REQUEST % 503, every(3, 7, 960))], 'zero'),
+    'long-gone':       ('merchant', 'prod', [(REQUEST % 503, every(3, 7, 2100))], 'absent'),
+    'dev-box':         ('merchant', 'dev', [(REQUEST % 503, every(5, 7))], 'absent'),
+    'error-line-only': ('merchant', 'prod', [(REFUSED, every(5, 7))], 'absent'),
+    'a-500':           ('merchant', 'prod', [(REQUEST % 500, every(5, 7))], 'absent'),
 }
 
 
@@ -98,10 +124,17 @@ def drop_lines(query, start, count):
 SWITCH_OFFS = {
     'off-not-dev':           (lambda q: cut(q, '| deployment_environment_name!="dev" '), {'dev-box': 'rings'}),
     'off-threshold':         (lambda q: cut(q, '>= 3', '>= 1'), {'one-caller': 'rings'}),
-    'off-six-stretches':     (lambda q: drop_lines(q, 'and (', 5),
+    'off-low-threshold':     (lambda q: cut(q, '>= 3', '>= 5'), {'one-retrying': 'zero'}),
+    'off-all-stretches':     (lambda q: drop_lines(q, 'and (', 6),
                               {'restart': 'rings', 'eight-minutes': 'rings', 'one-quiet-gap': 'rings'}),
-    'off-request-line-only': (lambda q: cut(q, '| answer!="" or service_name="dsp-coop" '),
+    'off-seventh-stretch':   (lambda q: '\n'.join(l for l in cut(q, ' offset 12m', ' CUT').split('\n') if ' CUT' not in l),
+                              {'eight-at-edges': 'rings'}),
+    'off-request-line-only': (lambda q: cut(q, '| answer!="" or service_name="dsp-coop" or (service_name="merchant-coop" '
+                                               'and outside!="") '),
                               {'one-caller-2log': 'rings', 'error-line-only': 'rings'}),
+    'off-mcoop-errors':      (lambda q: cut(q, ' or (service_name="merchant-coop" and outside!="")'),
+                              {'mcoop-store': 'absent', 'mcoop-misconfig': 'absent'}),
+    'off-mcoop-stage':       (lambda q: cut(q, 'during PartyNetworkDiscoveryLookup ', 'during '), {'mcoop-2log': 'rings'}),
     'off-coop-exception':    (lambda q: cut(q, ' or service_name="dsp-coop"'), {'coop-error-line': 'absent'}),
     'off-zero-tail':         (lambda q: drop_lines(q, 'or (', 1), {'stopped': 'absent', 'one-caller': 'absent'}),
 }
@@ -217,7 +250,7 @@ def part_loads(base, net, save):
     H.write(os.path.join(save, 'loads-grafana.log'), H.logs(name))
     want = {'title': TITLE, 'isPaused': True, 'noDataState': 'OK', 'execErrState': 'Error'}
     bad = ['%s: want %r, got %r' % (k, v, rule.get(k)) for k, v in want.items() if rule.get(k) != v]
-    for key, secs in (('for', 0), ('keep_firing_for', 900)):
+    for key, secs in (('for', 0), ('keep_firing_for', 1020)):
         if seconds(rule.get(key)) != secs:
             bad.append('%s: want %d seconds, got %r' % (key, secs, rule.get(key)))
     if rule.get('labels', {}).get('team') != 'local-platform':
@@ -270,6 +303,22 @@ def part_fires(base, net, save):
 
 
 PARTS = {'query': part_query, 'loads': part_loads, 'fires': part_fires}
+STOPS = (signal.SIGTERM, signal.SIGINT)
+
+
+class Stopped(BaseException):
+    """TERM or Ctrl-C. Not an Exception: the helpers' "except Exception: try again" must not swallow it."""
+
+
+def ignore_stops():
+    """From here on nothing cuts the clean-up short: `timeout` signals twice, and the docker commands inherit this."""
+    for s in STOPS:
+        signal.signal(s, signal.SIG_IGN)
+
+
+def stop(sig, frame):
+    ignore_stops()
+    raise Stopped(sig)
 
 
 def main():
@@ -287,15 +336,21 @@ def main():
     os.chmod(base, 0o755)
     save = a.save or tempfile.mkdtemp(prefix=TAG + '-kept-')
     os.makedirs(save, exist_ok=True)
-    net, results = TAG + '-net', {}
+    net, results, stopped = TAG + '-net', {}, 0
     print('repo', H.REPO, '| work', base, '| kept in', save)
+    for s in STOPS:
+        signal.signal(s, stop)
     try:
         for part in parts:
             H.clean(net)
             H.d('network', 'create', '--internal', net)
             print(part)
             results[part] = PARTS[part](base, net, save)
+    except Stopped as e:
+        stopped = int(e.args[0])
+        print('STOPPED by', signal.Signals(stopped).name, '(containers kept: --keep)' if a.keep else '(cleaning up)', flush=True)
     finally:
+        ignore_stops()
         if not a.keep:
             H.clean(net)
             shutil.rmtree(base, ignore_errors=True)
@@ -310,6 +365,8 @@ def main():
                 print('   -', b)
         else:
             print('OK     ', part)
+    if stopped:
+        sys.exit(128 + stopped)
     sys.exit(1 if wrong or len(results) < len(PARTS) else 0)
 
 

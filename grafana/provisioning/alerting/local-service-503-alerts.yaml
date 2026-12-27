@@ -5,14 +5,23 @@
 #   "(<thread>) HTTP <method> <route template> -> 503 failed: <exception type, or (no exception)>"
 # Written by merchant, merchant-coop, dsp, global-noc and search. Successful requests are not logged there, so there is
 # no "share of all answers": this rule counts 503 answers.
-# The DSP Co-op writes no request line. For it, and ONLY for it, the Error "refusing the request with 503" counts
-# (elsewhere that Error sits beside the request line and would count one caller twice). WHEN THE DSP CO-OP GETS THE
-# REQUEST LINE, remove the second pattern.
+# The DSP Co-op writes no request line. For it every Error the query finds ("refusing the request with 503") counts;
+# elsewhere that Error sits beside the request line and would count one caller twice. WHEN THE DSP CO-OP GETS THE
+# REQUEST LINE, remove 'or service_name="dsp-coop"' from every line of the query.
+# The merchant co-op answers some 503s OUTSIDE its request log: a filter of G1.Coop.Common turns a 403 into a 503 after the
+# log has run (POST api/payments/webhook, the payment results from the NOC). For merchant-coop, and ONLY for it, the two
+# Errors written there count: "Membership store fault during PartyNetworkDiscoveryLookup ... with 503" and "Server
+# misconfiguration: ... answering 503". "Membership store fault" with any OTHER stage sits beside a request line, so it is
+# left out: it would count one call twice.
 #
-# WHAT RINGS: in EACH of the six 2-minute stretches of the last 12 minutes, 3 or more 503 answers from one service (and
-# tenant). So: more than one a minute, for over 10 minutes. One caller who waits the 60 seconds it was told gives 2 in a
-# stretch and never rings. A service that says "not ready" rings with no customer at all: its image health check asks
-# /health/ready every 30 seconds. A restart is over long before 12 minutes.
+# WHAT RINGS: in EACH of the seven 2-minute stretches of the last 14 minutes, 3 or more 503 answers from one service (and
+# tenant). So: more than one a minute, for over 10 minutes. Seven, not six: the first and the last stretch may hold their
+# answers at the near edges, and only the five between them are sure to be whole.
+# ONE CLIENT CAN RING IT, and that is wanted: our own .NET clients ask again up to 3 times within seconds, whatever
+# Retry-After says, so one call can write 4 lines. A route that still answers 503 to a real caller after 10 minutes is a
+# fault worth seeing while there is little traffic. A caller who does wait the 60 seconds gives 2 in a stretch: silent.
+# A service that says "not ready" rings with no customer at all: its image health check asks /health/ready every 30
+# seconds. A restart is over long before 14 minutes.
 # NOT SEEN: fewer than 3 in any one stretch, so a rarely used call that fails on a quiet evening does not ring.
 #
 # The 10 minutes are in the query, not in "for:", so a Grafana restart does not start them again.
@@ -45,14 +54,15 @@ groups:
               editorMode: code
               expr: |-
                 (
-                  (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m])) >= 3)
-                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 2m)) >= 3)
-                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 4m)) >= 3)
-                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 6m)) >= 3)
-                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 8m)) >= 3)
-                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [2m] offset 10m)) >= 3)
+                  (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503|Server misconfiguration: .+ answering 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)|(?P<outside>Membership store fault during PartyNetworkDiscoveryLookup |Server misconfiguration: .+ answering 503)` | answer!="" or service_name="dsp-coop" or (service_name="merchant-coop" and outside!="") [2m])) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503|Server misconfiguration: .+ answering 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)|(?P<outside>Membership store fault during PartyNetworkDiscoveryLookup |Server misconfiguration: .+ answering 503)` | answer!="" or service_name="dsp-coop" or (service_name="merchant-coop" and outside!="") [2m] offset 2m)) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503|Server misconfiguration: .+ answering 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)|(?P<outside>Membership store fault during PartyNetworkDiscoveryLookup |Server misconfiguration: .+ answering 503)` | answer!="" or service_name="dsp-coop" or (service_name="merchant-coop" and outside!="") [2m] offset 4m)) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503|Server misconfiguration: .+ answering 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)|(?P<outside>Membership store fault during PartyNetworkDiscoveryLookup |Server misconfiguration: .+ answering 503)` | answer!="" or service_name="dsp-coop" or (service_name="merchant-coop" and outside!="") [2m] offset 6m)) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503|Server misconfiguration: .+ answering 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)|(?P<outside>Membership store fault during PartyNetworkDiscoveryLookup |Server misconfiguration: .+ answering 503)` | answer!="" or service_name="dsp-coop" or (service_name="merchant-coop" and outside!="") [2m] offset 8m)) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503|Server misconfiguration: .+ answering 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)|(?P<outside>Membership store fault during PartyNetworkDiscoveryLookup |Server misconfiguration: .+ answering 503)` | answer!="" or service_name="dsp-coop" or (service_name="merchant-coop" and outside!="") [2m] offset 10m)) >= 3)
+                  and (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503|Server misconfiguration: .+ answering 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)|(?P<outside>Membership store fault during PartyNetworkDiscoveryLookup |Server misconfiguration: .+ answering 503)` | answer!="" or service_name="dsp-coop" or (service_name="merchant-coop" and outside!="") [2m] offset 12m)) >= 3)
                 )
-                or (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)` | answer!="" or service_name="dsp-coop" [30m])) * 0)
+                or (sum by (service_name, deployment_environment_name, service_tenant_name) (count_over_time({service_name=~".+"} |~ `-> 503 failed: |refusing the request with 503|Server misconfiguration: .+ answering 503` | deployment_environment_name!="dev" | regexp `(?P<answer>-> 503 failed)|(?P<outside>Membership store fault during PartyNetworkDiscoveryLookup |Server misconfiguration: .+ answering 503)` | answer!="" or service_name="dsp-coop" or (service_name="merchant-coop" and outside!="") [30m])) * 0)
           - refId: B
             datasourceUid: __expr__
             model:
@@ -69,13 +79,14 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0] }
         for: 0s
-        # After a quiet patch the six stretches must fill again (12 minutes), so anything under about 12 minutes here would
-        # send "resolved" and ring again. 15 rides out about 3 quiet minutes; "resolved" comes 15 to 22 minutes after the end.
-        keepFiringFor: 15m
+        # After a quiet patch the seven stretches must fill again (14 minutes), so anything under about 14 minutes here would
+        # send "resolved" and ring again. 17 rides out about 3 quiet minutes; "resolved" comes 17 to 24 minutes after the end.
+        keepFiringFor: 17m
         # No 503 anywhere for 30 minutes is the healthy state.
         noDataState: OK
         # "Error": a query that cannot run says so (DatasourceError, to our chat). NOT "Alerting", which would ring for
-        # services that had a few 503s and are fine. NOT "KeepLast", which hides a failing rule.
+        # services that had a few 503s and are fine. NOT "KeepLast", which hides a failing rule. If this happens while a
+        # service rings, Grafana also sends "resolved" for that service: it means nothing (README).
         execErrState: Error
         labels:
           team: local-platform
@@ -84,7 +95,8 @@ groups:
           summary: '{{ if index $labels "service_name" }}{{ index $labels "service_name" }}{{ if index $labels "service_tenant_name" }} / {{ index $labels "service_tenant_name" }}{{ end }} ({{ index $labels "deployment_environment_name" }}) has kept answering 503 for over 10 minutes{{ else }}The 503 alert itself is failing: its query to Loki did not run{{ end }}'
           description: >-
             More than one 503 answer a minute for over 10 minutes. In Grafana Explore, Loki:
-            {service_name="{{ index $labels "service_name" }}"} |~ "-> 503|with 503" shows which calls and why.
+            {service_name="{{ index $labels "service_name" }}"} |~ "-> 503|with 503|answering 503" shows which calls and why.
+            It can be one client that keeps asking again: the call it makes still fails after 10 minutes.
             /health/ready lines alone mean the service says it is not ready: look at its database and its own checks.
             "resolved" means the 503 answers stopped or became rare, not that the cause is fixed.
             Before planned work, set a silence on this rule.
