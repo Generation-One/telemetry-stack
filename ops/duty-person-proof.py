@@ -177,7 +177,8 @@ START_QUIET = [hub(20, 600), dsp(20, 601),              # healthy, the fleet's l
                hub(26, 600), dsp(26, 500, 'Order %s ADMIN FORCE New -> Ended'),
                hub(27, 600), dsp(27, 500, 'Cancelled order %s due to route failure (NoRoute): [redacted]'),
                hub(28, 600), hub(28, 500, text='Refund notice r1 (12.50 EUR) applied to finished order %s: payment status set to CancelledAndRefunded'),
-               hub(29, 600), hub(29, 500, text='Delivery picked up for order %s. UtcPickedup=01/01/2026 00:00:00, EtcSeconds=600')]
+               hub(29, 600), hub(29, 500, text='Delivery picked up for order %s. UtcPickedup=01/01/2026 00:00:00, EtcSeconds=600'),
+               hub(35, 600), dsp(35, 599, 'Order %s is Cargo, not Courier; skipping lookahead scheduling')]
 
 ALL_DOWN = set(PROBES)
 # scenario -> (which probes are down, which lines, which rings are wanted)
@@ -364,6 +365,7 @@ VARIANTS = {
     'off-start-window': (off_start('[13h]', '[12h]'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
     'off-start-env': (off_start('{service_name="merchant", deployment_environment_name!="dev"}', '{service_name="merchant"}'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
     'off-start-tenant': (off_start(' | service_tenant_name="eatme"'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-cargo': (off_start('not Courier; skipping lookahead|'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
     'off-start-cancelled': (off_start('Merchant cancel: |'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
     'off-start-ended': (off_start('ADMIN FORCE .* -> Ended|'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
     'off-start-route': (off_start('due to route failure|'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),

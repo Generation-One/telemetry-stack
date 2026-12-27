@@ -157,8 +157,8 @@ groups:
       # The fleet stored the order and lost its start (a restart in that moment): nobody looks for a courier, and no other
       # alert sees it. No line says so, so this looks for a MISSING one: Eat Me's Hub wrote that it follows the delivery, and
       # 5 minutes later the fleet has not written that it planned the search. Either line may come first.
-      # Also an answer, so that they never ring: the restaurant cancelled it, staff ended it, no route, refunded in full, or
-      # a courier has the food (this one ends a ring caused by a lost log line).
+      # Also an answer, so that they never ring: the restaurant cancelled it, staff ended it, no route, refunded in full,
+      # not a courier's job (cargo), or a courier has the food (this one ends a ring caused by a lost log line).
       # ONE alert for all such orders (the outer count): late log lines ring once, not once per order. A second order that
       # gets stuck meanwhile is told at the next ring, at most about 30 minutes later.
       # The answers' window (13h) MUST stay longer than the Hub line's (12h and 5m): else old healthy orders ring.
@@ -179,7 +179,7 @@ groups:
                 count(
                   sum by (order_id) (count_over_time({service_name="merchant", deployment_environment_name!="dev"} |= `Successfully started delivery tracking for order` | service_tenant_name="eatme" | regexp `tracking for order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [12h] offset 5m))
                   unless on (order_id)
-                  sum by (order_id) (count_over_time({service_name=~"dsp|merchant", deployment_environment_name!="dev"} |~ `Lookahead scheduled for |Merchant cancel: |ADMIN FORCE .* -> Ended|due to route failure|applied to (?:non-)?finished order |Delivery picked up for order ` | regexp `(?:scheduled for|[Oo]rder) (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [13h]))
+                  sum by (order_id) (count_over_time({service_name=~"dsp|merchant", deployment_environment_name!="dev"} |~ `Lookahead scheduled for |not Courier; skipping lookahead|Merchant cancel: |ADMIN FORCE .* -> Ended|due to route failure|applied to (?:non-)?finished order |Delivery picked up for order ` | regexp `(?:scheduled for|[Oo]rder) (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [13h]))
                 )
           - refId: B
             datasourceUid: __expr__
@@ -469,7 +469,7 @@ groups:
                 count(
                   sum by (order_id) (count_over_time({service_name="merchant", deployment_environment_name!="dev"} |= `Successfully started delivery tracking for order` | service_tenant_name="eatme" | regexp `tracking for order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [12h] offset 5m))
                   unless on (order_id)
-                  sum by (order_id) (count_over_time({service_name=~"dsp|merchant", deployment_environment_name!="dev"} |~ `Lookahead scheduled for |Merchant cancel: |ADMIN FORCE .* -> Ended|due to route failure|applied to (?:non-)?finished order |Delivery picked up for order ` | regexp `(?:scheduled for|[Oo]rder) (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [13h]))
+                  sum by (order_id) (count_over_time({service_name=~"dsp|merchant", deployment_environment_name!="dev"} |~ `Lookahead scheduled for |not Courier; skipping lookahead|Merchant cancel: |ADMIN FORCE .* -> Ended|due to route failure|applied to (?:non-)?finished order |Delivery picked up for order ` | regexp `(?:scheduled for|[Oo]rder) (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [13h]))
                 )
           - refId: B
             datasourceUid: __expr__
