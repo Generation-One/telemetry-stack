@@ -25,7 +25,7 @@ how long a probe must be down is set to 0s, so that nobody waits 15 minutes.
   not-set-up      no line in .env: nothing for Pushover, alert-sink logs one line without the alert's text
   files-missing   the line in .env but no files: Grafana starts, chat as before, Pushover accepts nothing
   old-container   the new alerting files in a container made from the old docker-compose.yml: Grafana starts
-  start-quiet     orders that must not ring as "never started" (healthy, still waiting, ended, cancelled, refunded, collected,
+  start-quiet     orders that must not ring as "never started" (healthy, searched, waiting, ended, cancelled, refunded, collected,
                   test server, another restaurant); then, in the same run, one that must
   start-story     Eat Me closed, the SHIPPED repeat: three stuck orders ring once; over; the next one rings anew; one more
                   while that is open is told at the 30 minute repeat
@@ -178,7 +178,8 @@ START_QUIET = [hub(20, 600), dsp(20, 601),              # healthy, the fleet's l
                hub(27, 600), dsp(27, 500, 'Cancelled order %s due to route failure (NoRoute): [redacted]'),
                hub(28, 600), hub(28, 500, text='Refund notice r1 (12.50 EUR) applied to finished order %s: payment status set to CancelledAndRefunded'),
                hub(29, 600), hub(29, 500, text='Delivery picked up for order %s. UtcPickedup=01/01/2026 00:00:00, EtcSeconds=600'),
-               hub(35, 600), dsp(35, 599, 'Order %s is Cargo, not Courier; skipping lookahead scheduling')]
+               hub(35, 600), dsp(35, 599, 'Order %s is Cargo, not Courier; skipping lookahead scheduling'),
+               hub(36, 600), dsp(36, 500, '[x] Driver search requested for order %s')]   # restarted before it wrote its plan
 
 ALL_DOWN = set(PROBES)
 # scenario -> (which probes are down, which lines, which rings are wanted)
@@ -371,6 +372,7 @@ VARIANTS = {
     'off-start-route': (off_start('due to route failure|'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
     'off-start-refund': (off_start('applied to (?:non-)?finished order |'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
     'off-start-picked': (off_start('|Delivery picked up for order '), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-search': (off_start('|Driver search requested for order '), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
     'start-story': (None, 'on', 'new', 'start-story', None),
     'off-start-count': (off_start('count(\n', 'sum by (order_id) (\n'), 'on', 'new', 'start-story', 'one ring says it '),
     'off-start-clear': (off_start('group_interval: 1m', 'group_interval: 15m'), 'on', 'new', 'start-story', 'the next stuck order did not ring anew'),
