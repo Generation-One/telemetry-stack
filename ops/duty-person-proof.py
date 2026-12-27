@@ -139,8 +139,8 @@ def lines(which):
     """[(service, env, tenant, severity, age in seconds, text)]"""
     if which == 'all':
         return ([('global-noc', 'prod', None, 'Fatal', 0, PAID_NOC % order(1)),
-                 ('merchant', 'prod', 'eatmeimfamous', 'Fatal', 0, PAID_PENDING % order(2)),
-                 ('merchant', 'prod', 'eatmeimfamous', 'Fatal', 0, PAID_UNVERIFIED % order(3))]
+                 ('merchant', 'prod', 'eatme', 'Fatal', 0, PAID_PENDING % order(2)),
+                 ('merchant', 'prod', 'eatme', 'Fatal', 0, PAID_UNVERIFIED % order(3))]
                 + [('global-noc', 'prod', None, 'Warning', 60 * k, STRIPE % k) for k in range(1, 6)]
                 + [('merchant-coop', 'prod', None, 'Warning', 10, RECORD), ('merchant-coop', 'prod', None, 'Warning', 660, RECORD),
                    ('dsp', 'prod', 'localcoop', 'Fatal', 0, PRICES),
@@ -227,6 +227,12 @@ class Chat(Base):
         with open('/out/chat/' + stamp(), 'wb') as f:
             f.write(self.body())
         self.answer(200, b'ok\n')
+    def do_GET(self):   # the co-op's public address as the morning check reads it: a made-up signed record, a week to go
+        if self.path != '/api/discovery':
+            return self.answer(404, b'not here\n', 'text/plain')
+        until = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 7 * 86400))
+        self.answer(200, json.dumps({'signedRecord': {'signerKey': 'FAKE', 'expiresAt': until,
+                                                      'signature': {'entries': [{'algorithm': 'FAKE', 'bytes': 'FAKE'}]}}}).encode())
 
 class Pushover(Base):
     def do_POST(self):
@@ -839,14 +845,17 @@ def address_faults(got, down):
         if probe[1] not in listed and probe[1] in everything: bad.append('%s: named in a ring' % case)
     return bad
 
+# The morning check (the read-back runs it too) asks the live co-op for its signed record. There is no way out here.
+COOP = {'COOP_DISCOVERY_URL': 'http://chat:8080/api/discovery'}
+
 def readback(v, work, **more):
     p = subprocess.run(['bash', work + '/' + READBACK], capture_output=True, text=True, timeout=300,
-                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **more))
+                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **COOP, **more))
     return p.returncode, p.stdout + p.stderr
 
 def morning(v, work, **more):
     p = subprocess.run(['python3', work + '/' + CHECK], capture_output=True, text=True, timeout=600,
-                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **more))
+                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **COOP, **more))
     return p.returncode, p.stdout + p.stderr
 
 def table_of(got):
