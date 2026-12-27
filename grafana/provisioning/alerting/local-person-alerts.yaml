@@ -153,6 +153,57 @@ groups:
           repeat_interval: 4h
         isPaused: false
 
+      # ---- an accepted order the fleet's server never started: any hour, again every 30 minutes (Mai, 27 Dec 2026) -----
+      # The fleet stored the order and lost its start (a restart in that moment): nobody looks for a courier, and no other
+      # alert sees it. No line says so, so this looks for a MISSING one: Eat Me's Hub wrote that it follows the delivery, and
+      # 5 minutes later the fleet has not written that it planned the search. Either line may come first.
+      # Also an answer, so that they never ring: the restaurant cancelled it, staff ended it, no route, refunded in full, or
+      # a courier has the food (this one ends a ring caused by a lost log line).
+      # ONE alert for all such orders (the outer count): late log lines ring once, not once per order. A second order that
+      # gets stuck meanwhile is told at the next ring, at most about 30 minutes later.
+      # The answers' window (13h) MUST stay longer than the Hub line's (12h and 5m): else old healthy orders ring.
+      # group_interval 1m: it is over within about 2 minutes, so that the next stuck order rings anew.
+      - uid: local-person-order-not-started
+        title: A delivery order was never started at the fleet
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 46800, to: 0 }
+            datasourceUid: P8E80F9AEF21F6940
+            model:
+              refId: A
+              datasource: { type: loki, uid: P8E80F9AEF21F6940 }
+              queryType: instant
+              editorMode: code
+              expr: |-
+                count(
+                  sum by (order_id) (count_over_time({service_name="merchant", deployment_environment_name!="dev"} |= `Successfully started delivery tracking for order` | service_tenant_name="eatme" | regexp `tracking for order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [12h] offset 5m))
+                  unless on (order_id)
+                  sum by (order_id) (count_over_time({service_name=~"dsp|merchant", deployment_environment_name!="dev"} |~ `Lookahead scheduled for |Merchant cancel: |ADMIN FORCE .* -> Ended|due to route failure|applied to (?:non-)?finished order |Delivery picked up for order ` | regexp `(?:scheduled for|[Oo]rder) (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [13h]))
+                )
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: B, conditions: [ { evaluator: { type: gt, params: [0] } } ] }
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        labels: { team: duty-person, severity: critical }
+        annotations:
+          heading: 'ACT NOW: a delivery order was never started'
+          # THE STEP'S WORDING MAY CHANGE after the try on the demo fleet (Wed 30 Dec 2026): this one line.
+          say: 'The fleet''s server may have lost the start of an order, so no courier is being asked. Open Orders on the fleet''s screen. If couriers are on their way to every new order, our log is only late: do nothing. Otherwise look at EVERY order marked Not Started or New that has no courier, not only the first: open it, reload, press Advanced, set Order Status to Initializing, press Apply. Never press Send Driver Offer on it. If you cannot sign in there, phone someone who runs the fleet and read them this.'
+        notification_settings:
+          receiver: local-duty-person-ring
+          group_wait: 30s
+          group_interval: 1m
+          repeat_interval: 30m
+          # Any hour. Only while Eat Me is open instead: take the "#" off the next line.
+          # mute_time_intervals: [eat-me-closed]
+        isPaused: false
+
       # ---- money B: rings while Eat Me is open (at opening if still there) --------------------------------------------
       # Stripe does not answer or refuses our key: the NOC asks every 2 minutes. 5 or more failures in 15 minutes.
       - uid: local-person-money-stripe
@@ -399,6 +450,40 @@ groups:
         annotations:
           summary: 'The co-op is leaving its signed record out of /api/discovery: the app refuses every card'
           description: 'Line "omitting signedRecord from GET /api/discovery" in both the first and the last 5 minutes of 15. The duty person is rung for it while Eat Me is open.'
+        isPaused: false
+
+      # The chat's copy of "never started": no Critical alert covers it. It also says when the query cannot be run.
+      - uid: local-chat-order-not-started
+        title: An accepted order has no start at the fleet
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 46800, to: 0 }
+            datasourceUid: P8E80F9AEF21F6940
+            model:
+              refId: A
+              datasource: { type: loki, uid: P8E80F9AEF21F6940 }
+              queryType: instant
+              editorMode: code
+              expr: |-
+                count(
+                  sum by (order_id) (count_over_time({service_name="merchant", deployment_environment_name!="dev"} |= `Successfully started delivery tracking for order` | service_tenant_name="eatme" | regexp `tracking for order (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [12h] offset 5m))
+                  unless on (order_id)
+                  sum by (order_id) (count_over_time({service_name=~"dsp|merchant", deployment_environment_name!="dev"} |~ `Lookahead scheduled for |Merchant cancel: |ADMIN FORCE .* -> Ended|due to route failure|applied to (?:non-)?finished order |Delivery picked up for order ` | regexp `(?:scheduled for|[Oo]rder) (?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})` | order_id!="" [13h]))
+                )
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: B, conditions: [ { evaluator: { type: gt, params: [0] } } ] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { team: local-platform, severity: warning }
+        annotations:
+          summary: 'Eat Me accepted an order and 5 minutes later the fleet has not planned its courier search'
+          description: 'The Hub wrote "Successfully started delivery tracking for order", the fleet no "Lookahead scheduled for" the same order. If it is so for every order, the fleet''s log lines are late or lost. The duty person is rung for it at any hour.'
         isPaused: false
 
       # THE WATCH ON THE WATCH. A person rule stays quiet when its query fails (execErrState KeepLast, so that an error
