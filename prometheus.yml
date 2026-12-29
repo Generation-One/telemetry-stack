@@ -57,14 +57,11 @@ scrape_configs:
       - labels: { module: http_2xx, box: srv2, kind: merchant-coop }
         targets: [https://merchant-mt.generation.one/api/discovery/staleness]
 
-      # DSPs.
+      # DSPs. afl's was retired when afl was rebuilt (29 Dec 2026, T-1229); its front door above stays watched.
       - labels: { module: health_status, box: cmt, kind: dsp }
         targets:
           - https://cmt.generation.one/api/health/status
           - https://stl.the-local.one/api/health/status
-      - labels: { module: health_status, box: afl, kind: dsp }
-        targets:
-          - https://afl.the-local.one/api/health/status
       - labels: { module: health_status, box: apt2, kind: dsp }
         targets:
           - https://chinatown.apt2.the-local.one/dsp/api/health/status
@@ -140,14 +137,11 @@ scrape_configs:
         targets:
           - https://rjb.apt4.the-local.one/merchant/api/health/status
 
-      # DSPs: nothing is silenced (cmt, stl, afl read Degraded today, which never fires).
+      # DSPs: nothing is silenced (cmt, stl read Degraded today, which never fires).
       - labels: { module: health_strict, box: cmt, kind: dsp }
         targets:
           - https://cmt.generation.one/api/health/status
           - https://stl.the-local.one/api/health/status
-      - labels: { module: health_strict, box: afl, kind: dsp }
-        targets:
-          - https://afl.the-local.one/api/health/status
 
       # SILENCED 11 Dec 2026: DSP_AUTH_CHECK / DSP_NONE_CONFIGURED ("No DSP entries configured") on 11 Hubs.
       - labels: { module: health_hub_dsp_none, box: apt2, kind: merchant-hub }
