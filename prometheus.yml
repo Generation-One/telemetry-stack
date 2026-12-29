@@ -63,21 +63,17 @@ scrape_configs:
         targets:
           - https://cmt.generation.one/api/health/status
           - https://stl.the-local.one/api/health/status
-      - labels: { module: health_status, box: apt2, kind: dsp }
-        targets:
-          - https://chinatown.apt2.the-local.one/dsp/api/health/status
-          - https://foodcoop.apt2.the-local.one/dsp/api/health/status
 
-      # Merchant Hubs, one per restaurant.
+      # Merchant Hubs. On a server that has been rebuilt, only the ones somebody can order from: the other carried Hubs are empty on
+      # purpose (no co-op, no delivery company) and are not watched. THE DAY A RESTAURANT JOINS, its Hub goes in here and into
+      # local-health below.
       - labels: { module: health_status, box: apt2, kind: merchant-hub }
-        targets:
-          - https://chinatown.apt2.the-local.one/merchant/api/health/status
-          - https://crazychicken.apt2.the-local.one/merchant/api/health/status
-          - https://dbox.apt2.the-local.one/merchant/api/health/status
-          - https://local.eatmeimfamous.com/merchant/api/health/status
-          - https://foodcoop.apt2.the-local.one/merchant/api/health/status
-          - https://hbbs.apt2.the-local.one/merchant/api/health/status
-          - https://tastytrailer.apt2.the-local.one/merchant/api/health/status
+        targets: [https://local.eatmeimfamous.com/merchant/api/health/status]
+      # Eat Me's kitchen screen: its own container, and without it nobody there sees an order. Its server gives the same page for
+      # any path, so this says the screen can be opened, not that somebody is signed in.
+      - labels: { module: http_2xx, box: apt2, kind: kitchen-screen }
+        targets: [https://local.eatmeimfamous.com/merchant/kitchen/]
+      # Still on 2.x, until their own server is rebuilt: one per restaurant.
       - labels: { module: health_status, box: apt3, kind: merchant-hub }
         targets:
           - https://alaturca.apt3.the-local.one/merchant/api/health/status
@@ -122,18 +118,14 @@ scrape_configs:
     scrape_timeout: 15s
     metrics_path: /probe
     static_configs:
+      # Eat Me, on 3.x. SILENCED 29 Dec 2026: DSP_AUTH_CHECK, because its delivery company only exists once cmt is rebuilt. With
+      # cmt's piece it goes to health_trading (Degraded alerts too).
+      - labels: { module: health_hub_no_dsp, box: apt2, kind: merchant-hub }
+        targets: [https://local.eatmeimfamous.com/merchant/api/health/status]
+
       # Merchant Hubs still on 2.x, all of them, until their own server is rebuilt (29 Dec 2026, T-1229). Their old co-op went with
       # srv2's rebuild, so each one says COOP_SUBSCRIBED / COOP_NONE_ACTIVE from 12 to 18 hours later. SILENCED: that, and
       # DSP_AUTH_CHECK / DSP_NONE_CONFIGURED (11 Dec 2026). Any other Unhealthy required check still alerts.
-      - labels: { module: health_hub_dsp_none_coop_none, box: apt2, kind: merchant-hub }
-        targets:
-          - https://chinatown.apt2.the-local.one/merchant/api/health/status
-          - https://crazychicken.apt2.the-local.one/merchant/api/health/status
-          - https://dbox.apt2.the-local.one/merchant/api/health/status
-          - https://foodcoop.apt2.the-local.one/merchant/api/health/status
-          - https://hbbs.apt2.the-local.one/merchant/api/health/status
-          - https://local.eatmeimfamous.com/merchant/api/health/status
-          - https://tastytrailer.apt2.the-local.one/merchant/api/health/status
       - labels: { module: health_hub_dsp_none_coop_none, box: apt3, kind: merchant-hub }
         targets:
           - https://alaturca.apt3.the-local.one/merchant/api/health/status
@@ -159,11 +151,6 @@ scrape_configs:
           - https://cmt.generation.one/api/health/status
           - https://stl.the-local.one/api/health/status
 
-      # SILENCED 11 Dec 2026: COOP_SUBSCRIBED / COOP_NONE_CONFIGURED and CUSTOMER_ENABLED / CUSTOMER_NONE_ENABLED on these two DSPs only.
-      - labels: { module: health_dsp_empty, box: apt2, kind: dsp }
-        targets:
-          - https://chinatown.apt2.the-local.one/dsp/api/health/status
-          - https://foodcoop.apt2.the-local.one/dsp/api/health/status
     relabel_configs: &health_relabel
       - source_labels: [__address__]
         target_label: __param_target
