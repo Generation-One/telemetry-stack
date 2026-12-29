@@ -73,16 +73,9 @@ scrape_configs:
       # any path, so this says the screen can be opened, not that somebody is signed in.
       - labels: { module: http_2xx, box: apt2, kind: kitchen-screen }
         targets: [https://local.eatmeimfamous.com/merchant/kitchen/]
+      # The store reviewers' Hub (apt3) goes in here with module health_status, and into local-health below with
+      # health_hub_no_dsp (take-away only, so it never has a delivery company), once its address exists.
       # Still on 2.x, until their own server is rebuilt: one per restaurant.
-      - labels: { module: health_status, box: apt3, kind: merchant-hub }
-        targets:
-          - https://alaturca.apt3.the-local.one/merchant/api/health/status
-          - https://bbowl.apt3.the-local.one/merchant/api/health/status
-          - https://boxd.apt3.the-local.one/merchant/api/health/status
-          - https://cfc.apt3.the-local.one/merchant/api/health/status
-          - https://opamfusion.apt3.the-local.one/merchant/api/health/status
-          - https://opatogo.apt3.the-local.one/merchant/api/health/status
-          - https://tikka.apt3.the-local.one/merchant/api/health/status
       - labels: { module: health_status, box: apt4, kind: merchant-hub }
         targets:
           - https://downtown.apt4.the-local.one/merchant/api/health/status
@@ -126,15 +119,6 @@ scrape_configs:
       # Merchant Hubs still on 2.x, all of them, until their own server is rebuilt (29 Dec 2026, T-1229). Their old co-op went with
       # srv2's rebuild, so each one says COOP_SUBSCRIBED / COOP_NONE_ACTIVE from 12 to 18 hours later. SILENCED: that, and
       # DSP_AUTH_CHECK / DSP_NONE_CONFIGURED (11 Dec 2026). Any other Unhealthy required check still alerts.
-      - labels: { module: health_hub_dsp_none_coop_none, box: apt3, kind: merchant-hub }
-        targets:
-          - https://alaturca.apt3.the-local.one/merchant/api/health/status
-          - https://bbowl.apt3.the-local.one/merchant/api/health/status
-          - https://boxd.apt3.the-local.one/merchant/api/health/status
-          - https://cfc.apt3.the-local.one/merchant/api/health/status
-          - https://opamfusion.apt3.the-local.one/merchant/api/health/status
-          - https://opatogo.apt3.the-local.one/merchant/api/health/status
-          - https://tikka.apt3.the-local.one/merchant/api/health/status
       - labels: { module: health_hub_dsp_none_coop_none, box: apt4, kind: merchant-hub }
         targets:
           - https://downtown.apt4.the-local.one/merchant/api/health/status
