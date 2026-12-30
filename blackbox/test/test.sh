@@ -87,7 +87,7 @@ check health_dsp_empty 10-dsp-coop-none-only.json 1
 check health_dsp_empty 09-dsp-empty-and-osrm-down.json 0
 check health_dsp_empty 03-hub-dsp-none.json 0
 check health_dsp_empty 01-healthy.json 1
-# 3.x bodies (22 to 36) carry no errorCode, so the silences that go by reason code no longer fit them
+# 3.x bodies (22 to 36, 43 to 46) carry no errorCode, so the silences that go by reason code no longer fit them
 check health_hub_dsp_none 22-3x-hub-no-dsp.json 0
 check health_dsp_empty 27-3x-dsp-empty.json 0
 # health_dsp_empty_by_id: dev1b's DSP
@@ -100,15 +100,22 @@ check health_dsp_empty_by_id 25-3x-hub-healthy.json 1
 check health_dsp_empty_by_id 33-healthy-empty-items.json 1
 check health_dsp_empty_by_id 22-3x-hub-no-dsp.json 0
 check health_dsp_empty_by_id 13-not-json.txt 0
-# health_hub_no_dsp: the store reviewers' Hub
+# health_hub_no_dsp: a 3.x Hub without a delivery company. Every required check that isn't Healthy fails, except DSP_AUTH_CHECK Unhealthy
 check health_hub_no_dsp 22-3x-hub-no-dsp.json 1
 check health_hub_no_dsp 23-3x-hub-no-dsp-no-coop.json 0
 check health_hub_no_dsp 24-3x-hub-no-dsp-db-down.json 0
 check health_hub_no_dsp 25-3x-hub-healthy.json 1
-check health_hub_no_dsp 26-3x-hub-coop-sync-missed.json 1
+check health_hub_no_dsp 26-3x-hub-coop-sync-missed.json 0
 check health_hub_no_dsp 30-3x-hub-no-dsp-optional-unhealthy.json 1
 check health_hub_no_dsp 31-3x-hub-item-no-isrequired.json 0
-check health_hub_no_dsp 33-healthy-empty-items.json 1
+check health_hub_no_dsp 29-3x-hub-healthy-optional-unhealthy.json 1
+check health_hub_no_dsp 33-healthy-empty-items.json 0
+check health_hub_no_dsp 42-healthy-no-items-field.json 0
+check health_hub_no_dsp 43-3x-hub-no-dsp-coop-sync-missed.json 0
+check health_hub_no_dsp 44-3x-hub-dsp-key-refused.json 0
+check health_hub_no_dsp 45-3x-hub-empty-no-seller.json 0
+check health_hub_no_dsp 46-3x-hub-no-dsp-not-checked-yet.json 0
+check health_hub_no_dsp 41-degraded-dsp-auth-no-status.json 0
 check health_hub_no_dsp 13-not-json.txt 0
 # health_trading: Eat Me's Hub, Degraded fails too
 check health_trading 25-3x-hub-healthy.json 1
