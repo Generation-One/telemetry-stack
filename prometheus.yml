@@ -73,16 +73,10 @@ scrape_configs:
       # any path, so this says the screen can be opened, not that somebody is signed in.
       - labels: { module: http_2xx, box: apt2, kind: kitchen-screen }
         targets: [https://local.eatmeimfamous.com/merchant/kitchen/]
-      # Still on 2.x, until their own server is rebuilt: one per restaurant.
+      # The store reviewers' Hub: Apple's and Google's reviewers order there, so somebody has to hear it when it is down.
       - labels: { module: health_status, box: apt3, kind: merchant-hub }
-        targets:
-          - https://alaturca.apt3.the-local.one/merchant/api/health/status
-          - https://bbowl.apt3.the-local.one/merchant/api/health/status
-          - https://boxd.apt3.the-local.one/merchant/api/health/status
-          - https://cfc.apt3.the-local.one/merchant/api/health/status
-          - https://opamfusion.apt3.the-local.one/merchant/api/health/status
-          - https://opatogo.apt3.the-local.one/merchant/api/health/status
-          - https://tikka.apt3.the-local.one/merchant/api/health/status
+        targets: [https://reviewers.apt3.the-local.one/merchant/api/health/status]
+      # Still on 2.x, until their own server is rebuilt: one per restaurant.
       - labels: { module: health_status, box: apt4, kind: merchant-hub }
         targets:
           - https://downtown.apt4.the-local.one/merchant/api/health/status
@@ -123,18 +117,14 @@ scrape_configs:
       - labels: { module: health_hub_no_dsp, box: apt2, kind: merchant-hub }
         targets: [https://local.eatmeimfamous.com/merchant/api/health/status]
 
+      # The store reviewers' Hub, on 3.x. SILENCED 30 Dec 2026: DSP_AUTH_CHECK when it is Unhealthy, because it is take-away only
+      # and never has a delivery company. Every other required check alerts, Degraded too.
+      - labels: { module: health_hub_no_dsp, box: apt3, kind: merchant-hub }
+        targets: [https://reviewers.apt3.the-local.one/merchant/api/health/status]
+
       # Merchant Hubs still on 2.x, all of them, until their own server is rebuilt (29 Dec 2026, T-1229). Their old co-op went with
       # srv2's rebuild, so each one says COOP_SUBSCRIBED / COOP_NONE_ACTIVE from 12 to 18 hours later. SILENCED: that, and
       # DSP_AUTH_CHECK / DSP_NONE_CONFIGURED (11 Dec 2026). Any other Unhealthy required check still alerts.
-      - labels: { module: health_hub_dsp_none_coop_none, box: apt3, kind: merchant-hub }
-        targets:
-          - https://alaturca.apt3.the-local.one/merchant/api/health/status
-          - https://bbowl.apt3.the-local.one/merchant/api/health/status
-          - https://boxd.apt3.the-local.one/merchant/api/health/status
-          - https://cfc.apt3.the-local.one/merchant/api/health/status
-          - https://opamfusion.apt3.the-local.one/merchant/api/health/status
-          - https://opatogo.apt3.the-local.one/merchant/api/health/status
-          - https://tikka.apt3.the-local.one/merchant/api/health/status
       - labels: { module: health_hub_dsp_none_coop_none, box: apt4, kind: merchant-hub }
         targets:
           - https://downtown.apt4.the-local.one/merchant/api/health/status
