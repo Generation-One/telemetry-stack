@@ -62,7 +62,7 @@ scrape_configs:
       - labels: { module: health_status, box: cmt, kind: dsp }
         targets: [https://fleet.the-local.one/api/health/status]
 
-      # Merchant Hubs. On a server that has been rebuilt, only the ones somebody can order from: the other carried Hubs are empty on
+      # Merchant Hubs. Only the ones somebody can order from: the other carried Hubs are empty on
       # purpose (no co-op, no delivery company) and are not watched. THE DAY A RESTAURANT JOINS, its Hub goes in here and into
       # local-health below.
       - labels: { module: health_status, box: apt2, kind: merchant-hub }
@@ -74,16 +74,11 @@ scrape_configs:
       # The store reviewers' Hub: Apple's and Google's reviewers order there, so somebody has to hear it when it is down.
       - labels: { module: health_status, box: apt3, kind: merchant-hub }
         targets: [https://reviewers.apt3.the-local.one/merchant/api/health/status]
-      # Still on 2.x, until their own server is rebuilt: one per restaurant.
-      - labels: { module: health_status, box: apt4, kind: merchant-hub }
-        targets:
-          - https://downtown.apt4.the-local.one/merchant/api/health/status
-          - https://harmony.apt4.the-local.one/merchant/api/health/status
-          - https://hickoryjoe.apt4.the-local.one/merchant/api/health/status
-          - https://palino.apt4.the-local.one/merchant/api/health/status
-          - https://panku.apt4.the-local.one/merchant/api/health/status
-          - https://rhs.apt4.the-local.one/merchant/api/health/status
-          - https://rjb.apt4.the-local.one/merchant/api/health/status
+
+      # The TEST address: a small file on this stack's own alert-sink. Moving it aside makes this probe fail, so an alert can be
+      # seen arriving without stopping any service (README, "Prove that an alert arrives").
+      - labels: { module: http_2xx, box: observability, kind: TEST }
+        targets: ['http://alert-sink:8080/test-ok']
     relabel_configs:
       # Front doors carry no box label above: take it from the host name.
       - source_labels: [box, __address__]
@@ -99,12 +94,10 @@ scrape_configs:
       - target_label: __address__
         replacement: blackbox-exporter:9115
 
-  # Alerts that READ health (T-1211 step 2, 11 Dec 2026). Same targets as local-probes above, but each is probed
-  # by a module that fails when overallStatus is Unhealthy (blackbox/blackbox.yml, tests in blackbox/test/).
-  # Grafana rule local-service-unhealthy fires after 15 minutes (a slow start or a co-op briefly offline must not
-  # wake anyone), with severity=warning. SILENCES are listed per target group, by check name and reason code,
-  # dated 11 Dec 2026 (Plan Owner, 11:37): each is a fact about a live restaurant, not about alerting, and the
-  # Merchant lead says when one comes off. Any other Unhealthy required check on the same target still alerts.
+  # Alerts that READ health (T-1211 step 2, 11 Dec 2026; this list T-1224 and T-1229, for the servers after the live move). Each
+  # server here is also in local-probes above, but is probed by a module that reads what it says about itself
+  # (blackbox/blackbox.yml, tests in blackbox/test/). Grafana rule local-service-unhealthy fires after 15 minutes (a slow start or
+  # a co-op briefly offline must not wake anyone), with severity=warning.
   - job_name: 'local-health'
     scrape_interval: 60s
     scrape_timeout: 15s
@@ -119,19 +112,6 @@ scrape_configs:
       # and never has a delivery company. Every other required check alerts, Degraded too.
       - labels: { module: health_hub_no_dsp, box: apt3, kind: merchant-hub }
         targets: [https://reviewers.apt3.the-local.one/merchant/api/health/status]
-
-      # Merchant Hubs still on 2.x, all of them, until their own server is rebuilt (29 Dec 2026, T-1229). Their old co-op went with
-      # srv2's rebuild, so each one says COOP_SUBSCRIBED / COOP_NONE_ACTIVE from 12 to 18 hours later. SILENCED: that, and
-      # DSP_AUTH_CHECK / DSP_NONE_CONFIGURED (11 Dec 2026). Any other Unhealthy required check still alerts.
-      - labels: { module: health_hub_dsp_none_coop_none, box: apt4, kind: merchant-hub }
-        targets:
-          - https://downtown.apt4.the-local.one/merchant/api/health/status
-          - https://harmony.apt4.the-local.one/merchant/api/health/status
-          - https://hickoryjoe.apt4.the-local.one/merchant/api/health/status
-          - https://palino.apt4.the-local.one/merchant/api/health/status
-          - https://panku.apt4.the-local.one/merchant/api/health/status
-          - https://rhs.apt4.the-local.one/merchant/api/health/status
-          - https://rjb.apt4.the-local.one/merchant/api/health/status
 
       # localcoop: Unhealthy only. It reads Degraded from 18 hours after its co-op entry was last saved or synced, with nothing
       # wrong. So nothing here tells you when it has really lost its co-op.
