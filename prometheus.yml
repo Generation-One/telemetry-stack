@@ -58,11 +58,9 @@ scrape_configs:
       - labels: { module: http_2xx, box: srv2, kind: merchant-coop }
         targets: [https://merchant-mt.generation.one/api/discovery/staleness]
 
-      # DSPs. afl's was retired when afl was rebuilt (29 Dec 2026, T-1229); its front door above stays watched.
+      # The delivery company (localcoop): the only live DSP.
       - labels: { module: health_status, box: cmt, kind: dsp }
-        targets:
-          - https://cmt.generation.one/api/health/status
-          - https://stl.the-local.one/api/health/status
+        targets: [https://fleet.the-local.one/api/health/status]
 
       # Merchant Hubs. On a server that has been rebuilt, only the ones somebody can order from: the other carried Hubs are empty on
       # purpose (no co-op, no delivery company) and are not watched. THE DAY A RESTAURANT JOINS, its Hub goes in here and into
@@ -112,9 +110,9 @@ scrape_configs:
     scrape_timeout: 15s
     metrics_path: /probe
     static_configs:
-      # Eat Me, on 3.x. SILENCED 29 Dec 2026: DSP_AUTH_CHECK, because its delivery company only exists once cmt is rebuilt. With
-      # cmt's piece it goes to health_trading (Degraded alerts too).
-      - labels: { module: health_hub_no_dsp, box: apt2, kind: merchant-hub }
+      # Eat Me takes orders: Degraded alerts too, because that is all its Hub says when it has lost its co-op or is refused by
+      # its delivery company. Every restaurant that joins goes here.
+      - labels: { module: health_trading, box: apt2, kind: merchant-hub }
         targets: [https://local.eatmeimfamous.com/merchant/api/health/status]
 
       # The store reviewers' Hub, on 3.x. SILENCED 30 Dec 2026: DSP_AUTH_CHECK when it is Unhealthy, because it is take-away only
@@ -135,11 +133,10 @@ scrape_configs:
           - https://rhs.apt4.the-local.one/merchant/api/health/status
           - https://rjb.apt4.the-local.one/merchant/api/health/status
 
-      # DSPs: nothing is silenced (cmt, stl read Degraded today, which never fires).
+      # localcoop: Unhealthy only. It reads Degraded from 18 hours after its co-op entry was last saved or synced, with nothing
+      # wrong. So nothing here tells you when it has really lost its co-op.
       - labels: { module: health_strict, box: cmt, kind: dsp }
-        targets:
-          - https://cmt.generation.one/api/health/status
-          - https://stl.the-local.one/api/health/status
+        targets: [https://fleet.the-local.one/api/health/status]
 
     relabel_configs: &health_relabel
       - source_labels: [__address__]
