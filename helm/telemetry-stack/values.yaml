@@ -46,7 +46,7 @@ oauth2Proxy:
   cookieSecret: ""
   redirectUrl: ""
   allowedDomains: ""
-  emailDomains: "*"
+  emailDomains: "nobody.invalid"   # nobody until you set your own domain
 
 # Ingress
 ingress:

@@ -30,8 +30,6 @@ A complete observability stack with OpenTelemetry Collector, Tempo, Prometheus, 
                          │      nginx          │
                          │  (reverse proxy)    │
                          ├─────────────────────┤
-                         │ /api/* → direct     │
-                         │   (Bearer token)    │
                          │ /* → OAuth2-Proxy   │
                          │   (Google sign-in)  │
                          └─────────────────────┘
@@ -57,14 +55,10 @@ A complete observability stack with OpenTelemetry Collector, Tempo, Prometheus, 
 ## Authentication
 
 ### UI Access (humans)
-Google OAuth via oauth2-proxy. All routes except `/api/` require sign-in.
+Google OAuth via oauth2-proxy. All routes require sign-in, `/api/` included. Nobody can sign in until you say who: set `OAUTH2_PROXY_EMAIL_DOMAINS` in `.env` (`oauth2Proxy.emailDomains` in the Helm chart) to your mail domain.
 
 ### API Access (machines)
-Grafana service account tokens (`glsa_...`) are passed directly to Grafana, bypassing OAuth. Create tokens via Grafana UI (Administration → Service Accounts).
-
-The nginx config in `nginx/` separates these paths:
-- `/api/*` → proxied direct to Grafana (Bearer token auth)
-- `/*` → proxied via oauth2-proxy (Google OAuth)
+Grafana service account tokens (`glsa_...`) work on the server itself, at Grafana's local port. Create tokens via Grafana UI (Administration → Service Accounts).
 
 ## Setup
 
@@ -84,6 +78,9 @@ OAUTH2_PROXY_REDIRECT_URL=https://grafana.observability.generation.one/oauth2/ca
 
 # Allowed domains
 OAUTH2_PROXY_ALLOWED_DOMAINS=.observability.generation.one
+
+# Who may sign in: your mail domain. Left out = nobody
+OAUTH2_PROXY_EMAIL_DOMAINS=example.com
 
 # Grafana domain
 GRAFANA_DOMAIN=grafana.observability.generation.one
@@ -152,7 +149,7 @@ Sample OTLP payloads are available in the `test-data/` directory.
 ## Nginx Configs
 
 The `nginx/` directory contains the reverse proxy configs for all services:
-- `grafana.observability.generation.one.conf` — Grafana (OAuth + API token passthrough)
+- `grafana.observability.generation.one.conf` — Grafana (OAuth)
 - `auth.observability.generation.one.conf` — OAuth2-Proxy callback
 - `ingest.observability.generation.one.conf` — OTLP ingestion endpoint
 - `stands.observability.generation.one.conf` — StandPanel
