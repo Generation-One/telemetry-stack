@@ -102,6 +102,8 @@ mkdir -p data/prometheus data/loki data/tempo data/grafana
 
 ### 3. Install nginx configs
 
+> **On the existing server, don't copy these files:** its own versions are newer. Ask the Platform lead first.
+
 ```bash
 sudo cp nginx/*.conf /etc/nginx/sites-available/
 sudo ln -sf /etc/nginx/sites-available/*.conf /etc/nginx/sites-enabled/
