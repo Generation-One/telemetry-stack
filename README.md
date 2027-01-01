@@ -102,6 +102,8 @@ mkdir -p data/prometheus data/loki data/tempo data/grafana
 
 ### 3. Install nginx configs
 
+> **On the existing server, don't copy these files:** its own versions are newer. Ask the Platform lead first.
+
 ```bash
 sudo cp nginx/*.conf /etc/nginx/sites-available/
 sudo ln -sf /etc/nginx/sites-available/*.conf /etc/nginx/sites-enabled/
@@ -168,7 +170,7 @@ Added December 2026, after Local's route server was down for five months with no
 
 1. Add its URL to `prometheus.yml` under the right module and labels (`box`, `kind`). Use a route that answers 200 without signing in and is cheap: `/health/ready` on 3.x services, `/api/health/status` on 2.x hubs and DSPs.
 2. Check it from the box: `curl -s -o /dev/null -w '%{http_code}\n' <url>`.
-3. Reload Prometheus without a restart: `sudo docker kill -s HUP prometheus`, then check `probe_success` for it in Grafana's Explore.
+3. Reload Prometheus without a restart: `sudo docker exec prometheus kill -HUP 1` (not `docker kill -s HUP`: Docker takes that for a stop by hand and would not start Prometheus again after a crash or a restart of the server), then check `probe_success` for it in Grafana's Explore.
 
 The alert rule covers every target in the job, so no rule change is needed. After a change to the alerting file, restart Grafana only (`sudo docker restart grafana`).
 
