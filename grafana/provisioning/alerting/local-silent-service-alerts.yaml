@@ -1,36 +1,27 @@
-# Silent service log alerts: one Grafana rule that fires when any expected live
-# service sends zero prod log lines to Loki for the configured quiet time.
+# Missing logs: one Grafana rule that fires when a live service has sent no log line for longer than it is ever quiet.
+# The log-based alerts of a service whose lines do not arrive cannot fire, and the probes do not see it: they watch
+# whether a service answers, not whether its logs come.
 #
-# - Quiet time: ONE operational value ([26h] in count_over_time below; for: 0s).
-#   Chosen from the longest normal idle gap among active-idle services: Global NOC's
-#   daily BooksCheckService (~24h) plus a 2h margin. See README "Silent service log
-#   alerts (Local)" for per-service idle logging. dsp-coop and radiate are NOT on
-#   the list below because they log nothing when idle, so a 26h rule would page
-#   falsely on every quiet day. Local Ops confirms the 5 listed services against
-#   30-day real Loki gaps before unpausing.
-# - Expected services and boxes: ONE list in ONE place below (data, not code).
-#   Loki lines carry service_name and deployment_environment_name (plus
-#   service_tenant_name on merchant and dsp), and no host/box label today, so the
-#   box label is cosmetic per service_name (a multi-box service like merchant
-#   alerts only when all boxes of that service are silent).
-# - Fail closed: noDataState and execErrState are both Alerting. A whole-Loki
-#   outage pages ONCE (DatasourceError / DatasourceNoData, or all 5 alerts batched
-#   into one webhook POST by group_by: ['alertname', 'instance'] in
-#   local-live-alerts.yaml).
-# - Routing: label team=local-platform (no env=test) takes the live
-#   local-platform-lead route in local-live-alerts.yaml, the same contact point
-#   the money alerts in local-critical-log-alerts.yaml use.
-# - Paused until the move completes and every live box runs fb-otel-collector and
-#   ships prod lines to Loki. Switch isPaused to false on the move checklist and
-#   restart Grafana.
-# - Provisioned from file: read-only in Grafana's UI; change it here and restart
-#   Grafana only.
+# - EACH RESTAURANT COUNTS ON ITS OWN (service_tenant_name), so one of them going quiet shows while another still writes.
+# - TWO LIMITS, each written once in the query: 30 minutes for the fleet and the restaurants' servers, 150 minutes for
+#   the two co-ops, the network centre and Search. Longest normal quiet time measured on the live log store
+#   (30 Dec 2026 21:00 to 1 Jan 2027 08:30, Malta): fleet 2, restaurants 5, the other four 60 minutes.
+#   Measure again before loading; if a service was quiet for longer, its limit goes up first.
+# - THE LIST is the "or label_replace(vector(0), ...)" lines: a service that has sent nothing answers 0 there. A new
+#   restaurant needs its name in the first line of the query, its own vector(0) line and its name in the summary.
+#   Not on the list: radiate.
+# - THE LOG STORE ITSELF NOT ANSWERING is never "all right": execErrState Error and noDataState NoData send ONE message
+#   that says so (DatasourceError, DatasourceNoData), to the same chat. With "Alerting" every service on the list would
+#   be reported as quiet, which nobody knows at that moment.
+# - Routing: team=local-platform, no env=test: our own alert chat (local-live-alerts.yaml). Never a person's phone.
+# - It has no "instance" label, so a silence by address does not hold it: in a planned stop it reports what was stopped.
+# - Read from file only: change it here and restart Grafana.
 apiVersion: 1
 groups:
   - orgId: 1
     name: local-silent-services
     folder: Local live alerts
-    interval: 5m
+    interval: 1m
     rules:
       - uid: local-silent-service
         title: Local live service stopped sending logs
@@ -45,14 +36,15 @@ groups:
               queryType: instant
               editorMode: code
               expr: >-
-                sum by (service_name) (count_over_time({deployment_environment_name="prod", service_name=~".+"}[26h]))
-                or on (service_name) (
-                label_replace(label_replace(vector(0), "service_name", "merchant", "", ""), "box", "apt2,apt3,apt4", "", "")
-                or label_replace(label_replace(vector(0), "service_name", "merchant-coop", "", ""), "box", "srv2", "", "")
-                or label_replace(label_replace(vector(0), "service_name", "global-noc", "", ""), "box", "srv2", "", "")
-                or label_replace(label_replace(vector(0), "service_name", "dsp", "", ""), "box", "cmt", "", "")
-                or label_replace(label_replace(vector(0), "service_name", "search", "", ""), "box", "srv2", "", "")
-                )
+                sum by (service_name, service_tenant_name) (count_over_time({deployment_environment_name="prod", service_name=~"dsp|merchant"} | service_tenant_name=~"localcoop|eatme|reviewers" [30m]))
+                or sum by (service_name) (count_over_time({deployment_environment_name="prod", service_name=~"merchant-coop|dsp-coop|global-noc|search"} [150m]))
+                or label_replace(label_replace(vector(0), "service_name", "dsp", "", ""), "service_tenant_name", "localcoop", "", "")
+                or label_replace(label_replace(vector(0), "service_name", "merchant", "", ""), "service_tenant_name", "eatme", "", "")
+                or label_replace(label_replace(vector(0), "service_name", "merchant", "", ""), "service_tenant_name", "reviewers", "", "")
+                or label_replace(vector(0), "service_name", "merchant-coop", "", "")
+                or label_replace(vector(0), "service_name", "dsp-coop", "", "")
+                or label_replace(vector(0), "service_name", "global-noc", "", "")
+                or label_replace(vector(0), "service_name", "search", "", "")
           - refId: B
             datasourceUid: __expr__
             model:
@@ -68,16 +60,16 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: lt, params: [1] }
-        # Quiet time lives in the single count_over_time range above, not in for:.
+        # The quiet time lives in the two ranges above, not here.
         for: 0s
-        # Fail closed: Loki down, query error, or empty response must alert, never stay green.
-        noDataState: Alerting
-        execErrState: Alerting
+        noDataState: NoData
+        execErrState: Error
         labels:
           team: local-platform
           severity: critical
         annotations:
-          summary: '{{ if $labels.service_name }}SILENT SERVICE: {{ $labels.service_name }} on any of {{ $labels.box }} sent no prod logs to Loki for 26h{{ else }}Loki query failed or returned nothing (check Loki and the ingest box){{ end }}'
-          description: '{{ if $labels.service_name }}Expected live service {{ $labels.service_name }} (boxes: {{ $labels.box }}; fires only when all boxes of this service are silent) sent zero prod log lines to Loki in the quiet window. First thing to check: SSH to {{ $labels.box }} and check fb-otel-collector (docker ps --filter name=otel-collector && docker logs --tail 50 fb-otel-collector), its exporter config and secret, and the service container OTEL_EXPORTER_OTLP_ENDPOINT (must point at http://fb-otel-collector:4318). Check Grafana Explore: {deployment_environment_name="prod", service_name="{{ $labels.service_name }}"}. If all 5 services alert together or this is a DatasourceNoData/DatasourceError alert, check Loki and ingest.observability.generation.one on observability first.{{ else }}Loki query failed or returned nothing (check Loki and the ingest box){{ end }}'
-        # Paused until the move finishes and all live boxes ship prod logs to Loki.
-        isPaused: true
+          summary: >-
+            {{ if $labels.service_name }}MISSING LOGS: {{ if eq $labels.service_name "merchant" }}{{ if eq $labels.service_tenant_name "eatme" }}Eat Me (apt2){{ else if eq $labels.service_tenant_name "reviewers" }}the reviewers' restaurant (apt3){{ else }}the restaurant {{ $labels.service_tenant_name }}{{ end }}{{ else if eq $labels.service_name "dsp" }}the fleet (cmt){{ else if eq $labels.service_name "merchant-coop" }}the restaurants' co-op (srv2){{ else if eq $labels.service_name "dsp-coop" }}the delivery co-op (srv2){{ else if eq $labels.service_name "global-noc" }}the network centre (srv2){{ else if eq $labels.service_name "search" }}Search (srv2){{ else }}{{ $labels.service_name }}{{ end }} has sent no log line for {{ if or (eq $labels.service_name "dsp") (eq $labels.service_name "merchant") }}30 minutes{{ else }}2.5 hours{{ end }}{{ else }}MISSING LOGS: the log store could not be asked, so nobody knows whether the live services still send their logs{{ end }}
+          description: >-
+            {{ if $labels.service_name }}Alerts read from this service's log lines, money alerts included, cannot come until its logs arrive again. Look first whether the service itself answers. If it does: on its server, is fb-otel-collector running (docker ps --filter name=otel-collector; docker logs --tail 50 fb-otel-collector), and does the service send to http://fb-otel-collector:4318. Several services of one server at once: that server's collector. All of them at once: the ingest address on the alert server.{{ else }}No alert read from log lines can come while this lasts. Look at the containers loki and grafana on the alert server.{{ end }}
+        isPaused: false

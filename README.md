@@ -281,7 +281,7 @@ Read from the services' `main` on 19 Dec 2026, plus the rows added by T-1220 on 
 0a. **Known limits of the rules (found by the fresh read, left as they are).** (i) A class name in a list matches the END of Loki's `scope_name` without a dot in front, so a class called `FakePendingPaymentCheckGuard` would match `PendingPaymentCheckGuard`; none of the 20 listed names is a suffix of another class today. (ii) A line from an older Core with an `EventId_Id` outside 73xx-79xx (including `0`) and no `NAME (code)` in its text is routed by class or to "other", and its alert prints that number instead of CODE MISSING. (iii) The sweep counts a call as shaped when its template starts `{EventName} ({EventCode})`; it does not check that the name argument is an enum, and a string there would be redacted in Production (`[redacted] (7306)`), so keep that argument an enum.
 1. **A stuck erasure scrub (7412) re-alerting every 24 hours: NOT DONE here.** The alert clears after 5 minutes and the route's 24 hour repeat cannot repeat a cleared alert. The NOC (PR #58) raises 7412 once per scrub; the fix has to be in the NOC: log the same Critical line again every 24 hours while a scrub stays open (its alert sweep already runs every pass), after which these rules re-fire it each time with no change here. Owner: Money lead / NOC; until it lands this live-key row stays open.
 2. **"Alert could not be raised" lines.** Several services log at Error that an alert could not be sent (7307 in the Co-op's RefundProcessor, 7405 and 7409 sweeps in the NOC, the discovery-signing sink). Not Critical, so not caught. None seen in 30 days.
-3. **Silence.** A rule exists (see "Silent service log alerts (Local)" below) but is PAUSED (`isPaused: true`) until the move; it covers the five listed services only (not `dsp-coop`, not `radiate`). The probes ("not answering") cover a service that is down, not one that is up but not shipping logs.
+3. **Silence.** "Silent service log alerts (Local)" below reports a live service whose lines stop coming (not `radiate`). The probes ("not answering") cover a service that is down, not one that is up but not shipping logs.
 4. **Fleet-level contact.** A held order is also emailed to the live fleet's named person ("Held orders" below). Every other DSP alert reaches only the Platform lead. Who is woken after 1 Feb is Frank's call (02-alerts).
 
 ## Held orders: the email to the fleet (Local)
@@ -608,13 +608,24 @@ observability Prometheus --probes every minute--> watch-status /cgi-bin/heartbea
 
 ## Silent service log alerts (Local)
 
-Added December 2026, after prod Loki received no lines from `merchant-coop`, `global-noc`, `dsp-coop` or `search` for 29 days with no alert (likely no `fb-otel-collector` on `srv2`).
+Added December 2026 (paused), after prod Loki had received no lines from `merchant-coop`, `global-noc`, `dsp-coop` or `search` for 29 days with no alert. Rewritten in January 2027, when every live service was sending its logs.
 
-- **Rule file:** `grafana/provisioning/alerting/local-silent-service-alerts.yaml`, group `local-silent-services`, folder "Local live alerts", `interval: 5m`, `uid: local-silent-service`. Provisioned alongside `local-live-alerts.yaml` and `local-critical-log-alerts.yaml` via the `./grafana/provisioning:/etc/grafana/provisioning` mount in `docker-compose.yml`, so Grafana loads it automatically on restart (`sudo docker restart grafana`).
-- **Paused before the move:** shipped with `isPaused: true` so merging or pulling before the move does not page for the `srv2` services that have never shipped yet. Switch `isPaused` to `false` on the move checklist once every moved live box runs `fb-otel-collector` and has sent at least one `deployment_environment_name="prod"` line per expected service to Loki, then restart Grafana.
-- **Quiet time (`26h`, ONE operational value):** set once in `count_over_time({deployment_environment_name="prod", service_name=~".+"}[26h])` with `for: 0s`. Reason: among the services with periodic `Information` logs in Production, Global NOC's daily `BooksCheckService` has the longest normal gap (~24h), plus a 2h margin for tick jitter and retries. Local Ops verifies real 30-day max gaps in Loki for the five listed services before unpausing.
-- **Expected services and boxes (ONE list in the rule):** `merchant` (`apt2,apt3,apt4`), `merchant-coop` (`srv2`), `global-noc` (`srv2`), `dsp` (`cmt`), `search` (`srv2`). `dsp-coop` and `radiate` are NOT watched by this rule because they log nothing when idle; nothing notices if those two stop sending logs (their front doors are probed by `local-probes` and Radiate by the heartbeat watcher). The `box` label is cosmetic (Loki has no box label): `merchant` (`apt2`, `apt3`, `apt4`) is one `service_name`, so the rule fires only when all boxes of that service are silent; a lost collector on one `apt` box is invisible. Live lines carry `service_name` and `deployment_environment_name` (and `service_tenant_name` on `merchant` and `dsp`). A service absent from that list will not alert when silent; add or remove a service by editing one `label_replace(vector(0), ...)` line in the file and restarting Grafana.
-- **Fail closed and routing:** `noDataState: Alerting` and `execErrState: Alerting`. Label `team: local-platform` (no `env: test`) routes through `local-live-alerts.yaml` to the `local-platform-lead` contact point on the 4-hourly live route (same contact point as the money alerts). Because the rule carries no `instance` label and the policy groups by `['alertname', 'instance']`, a whole-Loki outage pages once (either one `DatasourceError`/`DatasourceNoData` alert or one webhook POST batching all 5 silent services).
+- **Why it exists:** the log-based alerts of a service whose lines do not arrive cannot fire, money alerts included, and the probes ("not answering") do not see it.
+- **Rule file:** `grafana/provisioning/alerting/local-silent-service-alerts.yaml`, `uid: local-silent-service`, asked once a minute. Grafana reads it at its start.
+- **What is watched, each on its own line, and after how long a silence it reports:**
+
+  | Service | Reports after | Longest normal quiet time, 30 Dec 2026 to 1 Jan 2027 |
+  |---|---|---|
+  | the live fleet (`dsp`, `localcoop`) | 30 minutes | 2 minutes |
+  | each restaurant (`merchant`: `eatme`, `reviewers`) | 30 minutes | 5 minutes |
+  | `merchant-coop`, `dsp-coop`, `global-noc`, `search` | 150 minutes | 60 minutes |
+
+  Only the line count decides. Lines from test servers (`deployment_environment_name` other than `prod`) never count. `radiate` is not watched here.
+- **Before loading, and when a service gets a new version:** measure the longest quiet times again. If one is longer than in the table, raise its limit in the query first.
+- **A new live restaurant or fleet** needs three places in the rule: its name in the first line of the query, a `vector(0)` line of its own, and its name in the summary.
+- **If Loki does not answer,** our chat gets one message that says so (`DatasourceError`), not one per service: nobody knows at that moment whether they are quiet.
+- **Who gets it:** our own alert chat only (`team: local-platform`, again every 4 hours while it lasts), never a person's phone.
+- **Planned stops:** the rule has no `instance` label, so a silence made by address does not hold it. It reports the stopped services 30 or 150 minutes after their last line.
 
 ## License
 
