@@ -133,9 +133,14 @@ modules:
           !(has(i.id) && (i.id == "COOP_SUBSCRIBED" || i.id == "CUSTOMER_ENABLED")))))
 
   # ---- 3.x servers after the live move (T-1224, 24 Dec 2026): their health route sends no errorCode, so a silence here
-  # goes by check name only, and it is for a server that is empty ON PURPOSE. Never for one that trades.
+  # goes by check name only, and only for something that is missing ON PURPOSE (a DSP without customers, a Hub without a
+  # delivery company). Never for a check that people's orders depend on.
 
-  # The store reviewers' Hub: take-away only, so it never has a delivery company (DSP_AUTH_CHECK). Nothing else is silenced.
+  # A 3.x Hub without a delivery company: the store reviewers' (take-away only), and Eat Me's until its delivery company exists.
+  # Every required check that isn't Healthy fails, Degraded too: a Hub whose co-op sync is missed says only Degraded.
+  # The one exception is DSP_AUTH_CHECK when it is Unhealthy: no delivery company is set up. Degraded there still fails: every
+  # delivery company refuses the key or doesn't answer (or the Hub has no restaurant yet). Not told apart, because the page
+  # shows no reason: DSP_AUTH_CHECK is also Unhealthy when that check itself breaks. A page without a list of checks fails.
   health_hub_no_dsp:
     prober: http
     timeout: 10s
@@ -143,10 +148,9 @@ modules:
       preferred_ip_protocol: ip4
       valid_status_codes: [200]
       fail_if_body_json_matches_cel: >-
-        !has(body.overallStatus) || (body.overallStatus == "Unhealthy" &&
-        (!has(body.items) || size(body.items) == 0 || body.items.exists(i,
-          (!has(i.isRequired) || i.isRequired) && (!has(i.status) || i.status == "Unhealthy") &&
-          !(has(i.id) && i.id == "DSP_AUTH_CHECK"))))
+        !has(body.overallStatus) || !has(body.items) || size(body.items) == 0 || body.items.exists(i,
+          (!has(i.isRequired) || i.isRequired) && !(has(i.status) && i.status == "Healthy") &&
+          !(has(i.id) && i.id == "DSP_AUTH_CHECK" && has(i.status) && i.status == "Unhealthy"))
 
   # A restaurant that takes orders: anything but Healthy fails, Degraded too, because a 3.x Hub that has lost its co-op or is
   # refused by its delivery company says only Degraded. NOT for a DSP: it syncs its co-op entry only when a person saves it or

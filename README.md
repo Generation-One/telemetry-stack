@@ -30,8 +30,6 @@ A complete observability stack with OpenTelemetry Collector, Tempo, Prometheus, 
                          │      nginx          │
                          │  (reverse proxy)    │
                          ├─────────────────────┤
-                         │ /api/* → direct     │
-                         │   (Bearer token)    │
                          │ /* → OAuth2-Proxy   │
                          │   (Google sign-in)  │
                          └─────────────────────┘
@@ -57,14 +55,10 @@ A complete observability stack with OpenTelemetry Collector, Tempo, Prometheus, 
 ## Authentication
 
 ### UI Access (humans)
-Google OAuth via oauth2-proxy. All routes except `/api/` require sign-in.
+Google OAuth via oauth2-proxy. All routes require sign-in, `/api/` included. Nobody can sign in until you say who: set `OAUTH2_PROXY_EMAIL_DOMAINS` in `.env` (`oauth2Proxy.emailDomains` in the Helm chart) to your mail domain.
 
 ### API Access (machines)
-Grafana service account tokens (`glsa_...`) are passed directly to Grafana, bypassing OAuth. Create tokens via Grafana UI (Administration → Service Accounts).
-
-The nginx config in `nginx/` separates these paths:
-- `/api/*` → proxied direct to Grafana (Bearer token auth)
-- `/*` → proxied via oauth2-proxy (Google OAuth)
+Grafana service account tokens (`glsa_...`) work on the server itself, at Grafana's local port. Create tokens via Grafana UI (Administration → Service Accounts).
 
 ## Setup
 
@@ -85,6 +79,9 @@ OAUTH2_PROXY_REDIRECT_URL=https://grafana.observability.generation.one/oauth2/ca
 # Allowed domains
 OAUTH2_PROXY_ALLOWED_DOMAINS=.observability.generation.one
 
+# Who may sign in: your mail domain. Left out = nobody
+OAUTH2_PROXY_EMAIL_DOMAINS=example.com
+
 # Grafana domain
 GRAFANA_DOMAIN=grafana.observability.generation.one
 
@@ -101,6 +98,8 @@ mkdir -p data/prometheus data/loki data/tempo data/grafana
 ```
 
 ### 3. Install nginx configs
+
+> **On the existing server, don't copy these files:** its own versions are newer. Ask the Platform lead first.
 
 ```bash
 sudo cp nginx/*.conf /etc/nginx/sites-available/
@@ -150,7 +149,7 @@ Sample OTLP payloads are available in the `test-data/` directory.
 ## Nginx Configs
 
 The `nginx/` directory contains the reverse proxy configs for all services:
-- `grafana.observability.generation.one.conf` — Grafana (OAuth + API token passthrough)
+- `grafana.observability.generation.one.conf` — Grafana (OAuth)
 - `auth.observability.generation.one.conf` — OAuth2-Proxy callback
 - `ingest.observability.generation.one.conf` — OTLP ingestion endpoint
 - `stands.observability.generation.one.conf` — StandPanel
@@ -159,7 +158,7 @@ The `nginx/` directory contains the reverse proxy configs for all services:
 
 Added December 2026, after Local's route server was down for five months with nobody told.
 
-- **Probes:** `blackbox-exporter` (internal, no port). Prometheus job `local-probes` in `prometheus.yml` sends each target once a minute (40 live targets, plus the watcher's heartbeat below): the route server (a real Malta route that must return `"code":"Ok"`), each live box's front door (Zitadel's `/debug/ready`, which asks its database; `/debug/healthz` on srv1 and osrm-mt-1), the link server (the public file iPhones read to open links; its `/health` does not ask its database), srv2's shared services (NOC, Search, both co-ops), every DSP and every Merchant Hub (`/api/health/status`). Modules are in `blackbox/blackbox.yml`.
+- **Probes:** `blackbox-exporter` (internal, no port). Prometheus job `local-probes` in `prometheus.yml` sends each target once a minute (39 live targets, plus the watcher's heartbeat below): the route server (a real Malta route that must return `"code":"Ok"`), each live box's front door (Zitadel's `/debug/ready`, which asks its database; `/debug/healthz` on srv1 and osrm-mt-1), the link server (the public file iPhones read to open links; its `/health` does not ask its database), srv2's shared services (NOC and Search on `/health/ready`, both co-ops), every DSP and every Merchant Hub (`/api/health/status`). Modules are in `blackbox/blackbox.yml`.
 - **Alerts:** `grafana/provisioning/alerting/local-live-alerts.yaml`, folder "Local live alerts" in Grafana's alert list. One rule, one alert per target, firing after 3 minutes down and resolving when the target answers again. Labels: `box`, `kind`, `instance`.
 - **Delivery:** contact point `local-platform-lead` (Grafana webhook, default JSON with `status`, `title`, `message`), routed by the label `team=local-platform` (and, since T-1223, the top route of the policy), one notification per target, repeated every 4 hours while down, and once more when it resolves. It posts to an Arc webhook that wakes Local's Platform lead. The webhook address is the secret: it lives only in `grafana/provisioning/secrets/local-live-alerts-webhook-url` on the box (root-owned, git-ignored), read through `$__file{...}`; its source copy is in Arc's Vault. Grafana reads it at start, so restart Grafana after rotating it.
 - **`alert-sink`:** a tiny receiver that only logs what it gets (`sudo docker logs alert-sink`). Point the contact point at `http://alert-sink:8080/cgi-bin/alert` to test without waking anyone; its `/test-ok` file is a safe probe target for a test fire (move it aside to make the probe fail).
@@ -168,7 +167,7 @@ Added December 2026, after Local's route server was down for five months with no
 
 1. Add its URL to `prometheus.yml` under the right module and labels (`box`, `kind`). Use a route that answers 200 without signing in and is cheap: `/health/ready` on 3.x services, `/api/health/status` on 2.x hubs and DSPs.
 2. Check it from the box: `curl -s -o /dev/null -w '%{http_code}\n' <url>`.
-3. Reload Prometheus without a restart: `sudo docker kill -s HUP prometheus`, then check `probe_success` for it in Grafana's Explore.
+3. Reload Prometheus without a restart: `sudo docker exec prometheus kill -HUP 1` (not `docker kill -s HUP`: Docker takes that for a stop by hand and would not start Prometheus again after a crash or a restart of the server), then check `probe_success` for it in Grafana's Explore.
 
 The alert rule covers every target in the job, so no rule change is needed. After a change to the alerting file, restart Grafana only (`sudo docker restart grafana`).
 
@@ -178,10 +177,10 @@ Added 11 Dec 2026 (T-1211, master plan part 09 step 2). A Merchant Hub's or DSP'
 
 - **Probes:** job `local-health` in `prometheus.yml` probes every live Hub and DSP again, once a minute, through a module that fails the probe when `overallStatus` is `Unhealthy` (`blackbox/blackbox.yml`, `fail_if_body_json_matches_cel`). `probe_failed_due_to_cel` is 1 exactly when that happened, so a service that is simply down does not fire this rule (the rule above covers that). Items that are not required never count; a body that is not JSON, or has no `overallStatus`, fails. **A 200 with a body that is not JSON (an HTML maintenance page, say) fires both this rule and "not answering"; that is accepted (Plan Owner, 11 Dec 2026), because it is a broken service either way.**
 - **Rule:** `local-service-unhealthy` ("Local service reports Unhealthy", group `local-health`): after **15 minutes**, label `severity=warning`, same contact point and route as the rest (`team=local-platform`, repeat every 4 h). A slow start or a co-op briefly offline does not wake anyone.
-- **Silences:** a known, accepted reason is silenced **on named targets only, with a date**; any other Unhealthy required check on the same target still alerts. For 2.x servers it goes by check name and reason code (`health_hub_dsp_none`, `health_hub_dsp_none_coop_none`, `health_dsp_empty`). **3.x servers send no reason code**, so there it goes by check name alone, and only for a server that is empty on purpose, never for one that trades: `health_dsp_empty_by_id` (dev1b's DSP) and `health_hub_no_dsp` (the store reviewers' Hub, which has no delivery company). A restaurant that takes orders uses `health_trading`, which also fails on Degraded. The targets are under their comments in `prometheus.yml`. Each is a fact about a live restaurant, not about alerting: the Merchant lead says when one comes off. To remove one: move its targets to `health_strict` (or a narrower module) in `prometheus.yml`, HUP Prometheus, and the next probe tells you what it was hiding.
+- **Silences:** a known, accepted reason is silenced **on named targets only, with a date**; any other Unhealthy required check on the same target still alerts. For 2.x servers it goes by check name and reason code (`health_hub_dsp_none`, `health_hub_dsp_none_coop_none`, `health_dsp_empty`). **3.x servers send no reason code**, so there it goes by check name alone, and only for something that is missing on purpose, never for a check that people's orders depend on: `health_dsp_empty_by_id` (dev1b's DSP) and `health_hub_no_dsp` (a Hub without a delivery company: the store reviewers', and Eat Me's until its delivery company exists; every other required check fails there even when it is only Degraded, and so does `DSP_AUTH_CHECK` itself when it is only Degraded, which means a refused key). A restaurant that takes orders uses `health_trading`, which also fails on Degraded. The targets are under their comments in `prometheus.yml`. Each is a fact about a live restaurant, not about alerting: the Merchant lead says when one comes off. To remove one: move its targets to `health_strict` (or a narrower module) in `prometheus.yml`, HUP Prometheus, and the next probe tells you what it was hiding.
 - **Tests:** `sudo bash blackbox/test/test.sh` on a box with Docker (it starts the stack's blackbox version and a throwaway web server on a throwaway network, probes canned bodies, 2.x and 3.x, through the modules, 97 checks). Run it before changing a module. It pins, for each module, which bodies pass and which fail. After a change to the address lists: `python3 blackbox/test/check-targets.py` (no Docker), which also fails while a blank is left in them.
 - **The test box (dev1, `env=test`):** jobs `dev1-probes` (front door, NOC, both co-ops and Search on `/health/ready`, DSPs and Hubs answering) and `dev1-health` (the Hubs and DSPs read for Unhealthy, with dev1b's DSP silenced like apt2's two). Rules in group `local-test-box`: **"Local test box (dev1) service not answering"** (5 minutes: Radiate deploys to dev1 all the time) and **"Local test box (dev1) service reports Unhealthy"** (15 minutes). Both carry `env=test`, and the notification policy has a first route for `env=test` with `repeat_interval: 24h` to the same contact point, because tests break dev1 on purpose.
-- **Search:** the live Search on srv2 runs 2.x and stays on `/openapi/schema.json` (job `local-probes`) until a 3.x Search is live there. dev1's own Search is 3.0.0-dev.4 and answers `/health/ready`, so it is probed there.
+- **Search:** probed on `/health/ready`, live and on dev1. That route asks Search's database, not its search engine (Meilisearch): nothing here tells you when the engine is down.
 - **To make a dev1 service Unhealthy on purpose:** point its co-op entry at nothing or switch the entry off. The Hub treats an entry as active only while `isEnabled`, `isSubscribed` and `utcLastSynced` is within 18 hours, so stopping the co-op takes up to 18 hours to show; changing the entry's `isEnabled` shows at the Hub's next 5-minute recheck. Put it back as soon as the rule has fired.
 
 ## Critical log alerts (73xx to 79xx)

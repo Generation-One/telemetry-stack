@@ -17,8 +17,8 @@ services:
       # Cookie signing secret (32 bytes base64)
       OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_COOKIE_SECRET}
 
-      # Allow any Google account or restrict with `@domain.com`
-      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      # Who may sign in. Nobody until it is set in .env (README, "UI Access")
+      OAUTH2_PROXY_EMAIL_DOMAINS: ${OAUTH2_PROXY_EMAIL_DOMAINS:-nobody.invalid}
       # OAuth callback domain
       OAUTH2_PROXY_REDIRECT_URL: ${OAUTH2_PROXY_REDIRECT_URL}
 
