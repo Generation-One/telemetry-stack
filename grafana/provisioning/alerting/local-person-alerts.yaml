@@ -196,8 +196,9 @@ groups:
           heading: 'ACT NOW: a delivery order was never started'
           # Why phone first: a cancelled order whose start was lost stays marked Not Started for ever (the fleet refuses the
           # cancel), and so does a booking that broke off. Starting one of those sends a courier for nothing.
-          # THE STEP'S WORDING MAY CHANGE after the try on the demo fleet (Wed 30 Dec 2026): this one line.
-          say: 'The fleet''s server may have lost the start of an order, so no courier is being asked. Open Orders on the fleet''s screen. If couriers are on their way to every new order, our log is only late: do nothing. Otherwise look at EVERY order marked Not Started or New that has no courier, not only the first. Open it, phone Eat Me and tell them the order number on its page. Only if they still want it delivered: reload, press Advanced, set Order Status to Initializing, press Apply. Cancelled there: leave it. Never press Send Driver Offer on it. No order marked so, or Eat Me does not answer: change nothing and do what Next says. If you cannot sign in there, phone someone who runs the fleet and read them this.'
+          # Why never New: nothing looks for a courier while an order is on New. Tried on the demo fleet, 1 Jan 2027: on New no
+          # search, Initializing by hand started it. Grafana cuts a Pushover message at 1,024 characters, the Next line included.
+          say: 'The fleet''s server may have lost the start of an order, so no courier is being asked. Open Orders on the fleet''s screen. If couriers are on their way to every new order, our log is only late: do nothing. Otherwise look at EVERY order marked Not Started or New that has no courier, not only the first. Open it, phone Eat Me and tell them the order number on its page. Only if they still want it delivered: reload, press Advanced, set Order Status to Initializing, press Apply. Cancelled there: leave it. Never choose New as its status. Never press Send Driver Offer on it. No order marked so, or Eat Me does not answer: change nothing and do what Next says. If you cannot sign in there, phone someone who runs the fleet and read them this.'
         notification_settings:
           receiver: local-duty-person-ring
           group_wait: 30s
