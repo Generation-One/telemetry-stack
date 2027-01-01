@@ -86,14 +86,13 @@ groups:
           description: >-
             For 15 minutes or more this server has said it is Unhealthy (Eat Me's server: anything but Healthy, so Degraded too).
             FIRST: open the address above in a browser and find the checks whose status is not Healthy.
-            COOP_SUBSCRIBED Degraded at a restaurant: its server missed its last contact with the co-op. Orders go on, and it
-            clears by itself within 6 hours. Press nothing; tell the Merchant and Platform leads.
-            COOP_SUBSCRIBED Unhealthy at a restaurant: its server does not count it as a member of the co-op, so its orders may be
-            refused. Tell the Merchant and Platform leads at once.
-            The way back from Unhealthy only, on the Platform lead's word: first the co-op must answer 200 at
-            https://merchant-mt.generation.one/health/ready. Then press Sync ONCE on the restaurant's own screen, at
-            #/merchant-coop/manage, never on the co-op's screen. Then read the page above again: only Healthy counts.
-            Local Ops's page for this: restaurant-hub-unhealthy.
+            COOP_SUBSCRIBED Degraded at a restaurant: its server missed its last contact with the co-op. While the co-op does not
+            answer, new orders are refused. Once it answers, orders go on, and this normally clears within 6 hours.
+            Press nothing, neither Sync nor Check again; tell the Merchant and Platform leads.
+            COOP_SUBSCRIBED Unhealthy at a restaurant: it is not joined to the co-op, so its orders are refused, or the check itself
+            broke. Tell the Merchant and Platform leads at once. Press neither Sync nor Check again, on any screen.
+            The way back, only on the Platform lead's word: Local Ops's page arc/briefs/restaurant-hub-unhealthy-0101.md.
+            It is mended only when COOP_SUBSCRIBED itself says Healthy at the address in this alert.
             DSP_AUTH_CHECK at a restaurant: its delivery company refuses it or is not linked, so customers may get no delivery.
             Look at https://fleet.the-local.one/api/health/status next.
             Anything else: Local Ops looks. Reasons we accept are silenced by check name in blackbox/blackbox.yml.
