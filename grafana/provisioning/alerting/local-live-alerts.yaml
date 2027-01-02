@@ -86,9 +86,13 @@ groups:
           description: >-
             For 15 minutes or more this server has said it is Unhealthy (Eat Me's server: anything but Healthy, so Degraded too).
             FIRST: open the address above in a browser and find the checks whose status is not Healthy.
-            COOP_SUBSCRIBED at a restaurant: its server missed its last contact with the co-op. Check that the co-op answers
-            (https://merchant-mt.generation.one/api/discovery), then open the restaurant's screen at #/merchant-coop/manage and
-            press Sync, or save the co-op entry again. That clears it; by itself it can stay for up to 6 hours.
+            COOP_SUBSCRIBED Degraded at a restaurant: its server missed its last contact with the co-op. While the co-op does not
+            answer, new orders are refused. Once it answers, orders go on, and this normally clears within 6 hours.
+            Press nothing, neither Sync nor Check again; tell the Merchant and Platform leads.
+            COOP_SUBSCRIBED Unhealthy at a restaurant: it is not joined to the co-op, so its orders are refused, or the check itself
+            broke. Tell the Merchant and Platform leads at once. Press neither Sync nor Check again, on any screen.
+            The way back, only on the Platform lead's word: Local Ops's page arc/briefs/restaurant-hub-unhealthy-0101.md.
+            It is mended only when COOP_SUBSCRIBED itself says Healthy at the address in this alert.
             DSP_AUTH_CHECK at a restaurant: its delivery company refuses it or is not linked, so customers may get no delivery.
             Look at https://fleet.the-local.one/api/health/status next.
             Anything else: Local Ops looks. Reasons we accept are silenced by check name in blackbox/blackbox.yml.
