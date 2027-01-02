@@ -25,6 +25,10 @@ how long a probe must be down is set to 0s, so that nobody waits 15 minutes.
   not-set-up      no line in .env: nothing for Pushover, alert-sink logs one line without the alert's text
   files-missing   the line in .env but no files: Grafana starts, chat as before, Pushover accepts nothing
   old-container   the new alerting files in a container made from the old docker-compose.yml: Grafana starts
+  start-quiet     orders that must not ring as "never started" (healthy, searched, waiting, ended, cancelled, refunded, collected,
+                  test server, another restaurant); then, in the same run, one that must
+  start-story     Eat Me closed, the SHIPPED repeat: three stuck orders ring once; over; the next one rings anew; one more
+                  while that is open is told at the 30 minute repeat
   switch-on       on one database: not set up, set up, taken out again
   way-back        README "Way back": the person's rules and contact points are gone
   bad-name        a name in .env with no file behind it: compose refuses
@@ -112,7 +116,7 @@ PROBES = {
 # which ring: words in the message's title
 TITLES = {'down': 'ordering or delivery is down', 'unhealthy': 'orders cannot be taken or delivered', 'blind': 'cannot see whether ordering works',
           'paid': 'a paid order is not getting through', 'stripe': 'Stripe is not answering us', 'record': 'the app is refusing every card',
-          'prices': 'delivery orders have stopped', 'signup': 'cannot sign up today', 'test': 'TEST: nothing is wrong'}
+          'prices': 'delivery orders have stopped', 'signup': 'cannot sign up today', 'start': 'a delivery order was never started', 'test': 'TEST: nothing is wrong'}
 
 def order(n): return '00000000-0000-4000-8000-%012d' % (122900 + n)
 def day(back=0): return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=back)).strftime('%Y-%m-%d')
@@ -135,8 +139,8 @@ def lines(which):
     """[(service, env, tenant, severity, age in seconds, text)]"""
     if which == 'all':
         return ([('global-noc', 'prod', None, 'Fatal', 0, PAID_NOC % order(1)),
-                 ('merchant', 'prod', 'eatmeimfamous', 'Fatal', 0, PAID_PENDING % order(2)),
-                 ('merchant', 'prod', 'eatmeimfamous', 'Fatal', 0, PAID_UNVERIFIED % order(3))]
+                 ('merchant', 'prod', 'eatme', 'Fatal', 0, PAID_PENDING % order(2)),
+                 ('merchant', 'prod', 'eatme', 'Fatal', 0, PAID_UNVERIFIED % order(3))]
                 + [('global-noc', 'prod', None, 'Warning', 60 * k, STRIPE % k) for k in range(1, 6)]
                 + [('merchant-coop', 'prod', None, 'Warning', 10, RECORD), ('merchant-coop', 'prod', None, 'Warning', 660, RECORD),
                    ('dsp', 'prod', 'localcoop', 'Fatal', 0, PRICES),
@@ -158,6 +162,24 @@ def lines(which):
     if which == 'timing':
         return [('dsp', 'prod', 'localcoop', 'Fatal', 0, PRICES)]
     return []
+
+# "Never started": the Hub's line and what answers it (texts as in G1.Merchant.Hub and G1.Dsp, 27 Dec 2026).
+CHAT_START = 'An accepted order has no start at the fleet'
+def hub(n, age, env='prod', tenant='eatme', text='Successfully started delivery tracking for order %s'):
+    return ('merchant', env, tenant, 'Information', age, text % order(n))
+def dsp(n, age, text='Lookahead scheduled for %s: searchStart=2026-01-01T00:00:00.0000000Z, reason=now'):
+    return ('dsp', 'prod', 'localcoop', 'Information', age, text % order(n))
+START_QUIET = [hub(20, 600), dsp(20, 601),              # healthy, the fleet's line first
+               hub(21, 0),                              # accepted just now: not 5 minutes old at the first look
+               hub(22, 900), dsp(22, 1320),             # old and healthy: its answer is older than the Hub's window
+               hub(23, 600, env='dev'), hub(24, 600, tenant='demo'),
+               hub(25, 600), dsp(25, 500, 'Merchant cancel: order %s cannot cancel in state New'),
+               hub(26, 600), dsp(26, 500, 'Order %s ADMIN FORCE New -> Ended'),
+               hub(27, 600), dsp(27, 500, 'Cancelled order %s due to route failure (NoRoute): [redacted]'),
+               hub(28, 600), hub(28, 500, text='Refund notice r1 (12.50 EUR) applied to finished order %s: payment status set to CancelledAndRefunded'),
+               hub(29, 600), hub(29, 500, text='Delivery picked up for order %s. UtcPickedup=01/01/2026 00:00:00, EtcSeconds=600'),
+               hub(35, 600), dsp(35, 599, 'Order %s is Cargo, not Courier; skipping lookahead scheduling'),
+               hub(36, 600), dsp(36, 500, '[x] Driver search requested for order %s')]   # restarted before it wrote its plan
 
 ALL_DOWN = set(PROBES)
 # scenario -> (which probes are down, which lines, which rings are wanted)
@@ -205,6 +227,12 @@ class Chat(Base):
         with open('/out/chat/' + stamp(), 'wb') as f:
             f.write(self.body())
         self.answer(200, b'ok\n')
+    def do_GET(self):   # the co-op's public address as the morning check reads it: a made-up signed record, a week to go
+        if self.path != '/api/discovery':
+            return self.answer(404, b'not here\n', 'text/plain')
+        until = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 7 * 86400))
+        self.answer(200, json.dumps({'signedRecord': {'signerKey': 'FAKE', 'expiresAt': until,
+                                                      'signature': {'entries': [{'algorithm': 'FAKE', 'bytes': 'FAKE'}]}}}).encode())
 
 class Pushover(Base):
     def do_POST(self):
@@ -286,7 +314,9 @@ def off_next_guard(f):
     f[COMPOSE] = H.cut_block(f[COMPOSE], "        elif printf '%s' \"$$next\"", '        fi\n        export DUTY_PERSON_NEXT')
 def off_readback_query(f):
     broken_query(f); cut(f, READBACK, 'python3 ops/duty-person-rules-check.py --log-hours 0 ||', 'true ||')
-def off_morning_count(f): cut(f, CHECK, 'NINE = 9\n', 'NINE = 0\n')
+def off_morning_count(f): cut(f, CHECK, 'WANTED = 10\n', 'WANTED = 0\n')
+START = 'local-person-order-not-started'
+def off_start(old, new=''): return lambda f: in_rule(f, START, old, new)
 def off_mount(f): f[COMPOSE] = H.cut_block(f[COMPOSE], '      - type: bind\n        source: ${DUTY_PERSON_CONTACTS', '      # Eat Me\'s opening hours')
 def off_not_set(f):
     cut(f, COMPOSE, 'export DUTY_PERSON_TO="$${DUTY_PERSON_TO:-not-set}" DUTY_PERSON_SENDER="$${DUTY_PERSON_SENDER:-not-set}"',
@@ -336,6 +366,24 @@ VARIANTS = {
     'off-for-down':        (off_for_down,      'on',      'new',    'timing',     "rung before 15 minutes for ['down']"),
     'off-for-unhealthy':   (off_for_unhealthy, 'on',      'new',    'timing',     "rung before 15 minutes for ['unhealthy']"),
     'off-for-prices':      (off_for_prices,    'on',      'new',    'timing',     "rung before 15 minutes for ['prices']"),
+    'start-quiet': (None, 'on', 'new', 'start-quiet', None),
+    'off-start-fleet-line': (off_start('Lookahead scheduled for |'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-wait': (off_start(' offset 5m'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-window': (off_start('[13h]', '[12h]'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-env': (off_start('{service_name="merchant", deployment_environment_name!="dev"}', '{service_name="merchant"}'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-tenant': (off_start(' | service_tenant_name="eatme"'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-cargo': (off_start('not Courier; skipping lookahead|'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-cancelled': (off_start('Merchant cancel: |'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-ended': (off_start('ADMIN FORCE .* -> Ended|'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-route': (off_start('due to route failure|'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-refund': (off_start('applied to (?:non-)?finished order |'), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-picked': (off_start('|Delivery picked up for order '), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'off-start-search': (off_start('|Driver search requested for order '), 'on', 'new', 'start-quiet', 'rung with nothing stuck'),
+    'start-story': (None, 'on', 'new', 'start-story', None),
+    'off-start-count': (off_start('count(\n', 'sum by (order_id) (\n'), 'on', 'new', 'start-story', 'one ring says it '),
+    'off-start-clear': (off_start('group_interval: 1m', 'group_interval: 15m'), 'on', 'new', 'start-story', 'the next stuck order did not ring anew'),
+    'off-start-repeat': (off_start('repeat_interval: 30m', 'repeat_interval: 2h'), 'on', 'new', 'start-story', 'an order stuck while the first is open was not told in 33 minutes'),
+    'off-start-muted': (off_start('# mute_time_intervals', 'mute_time_intervals'), 'on', 'new', 'start-story', 'three stuck orders: 0 rings'),
     'switch-on':           (None,              None,      'new',    'switch',     None),
     'way-back':            (None,              None,      'new',    'back',       None),
     'off-way-back-file':   (off_way_back,      None,      'new',    'back',       'still there'),
@@ -641,7 +689,8 @@ def chat_titles():
     group = text[text.index('    name: local-person-chat\n'):text.index('\ncontactPoints:')]
     return [t.strip() for t in re.findall(r'(?m)^        title: (.+)$', group)]
 
-TWINS = {'local-chat-check-money-order': 'local-person-money-order', 'local-chat-check-prices': 'local-person-prices-stopped',
+TWINS = {'local-chat-order-not-started': 'local-person-order-not-started',
+         'local-chat-check-money-order': 'local-person-money-order', 'local-chat-check-prices': 'local-person-prices-stopped',
          'local-chat-check-sms-cap': 'local-person-sms-cap', 'local-chat-stripe-catchup': 'local-person-money-stripe',
          'local-chat-signed-record': 'local-person-money-coop-record'}
 
@@ -796,14 +845,17 @@ def address_faults(got, down):
         if probe[1] not in listed and probe[1] in everything: bad.append('%s: named in a ring' % case)
     return bad
 
+# The morning check (the read-back runs it too) asks the live co-op for its signed record. There is no way out here.
+COOP = {'COOP_DISCOVERY_URL': 'http://chat:8080/api/discovery'}
+
 def readback(v, work, **more):
     p = subprocess.run(['bash', work + '/' + READBACK], capture_output=True, text=True, timeout=300,
-                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **more))
+                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **COOP, **more))
     return p.returncode, p.stdout + p.stderr
 
 def morning(v, work, **more):
     p = subprocess.run(['python3', work + '/' + CHECK], capture_output=True, text=True, timeout=600,
-                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **more))
+                       env=dict(clean_env(), GRAFANA_CONTAINER=name_of(v, 'grafana'), **COOP, **more))
     return p.returncode, p.stdout + p.stderr
 
 def table_of(got):
@@ -1037,6 +1089,61 @@ def short_blind(batch, base, net, results):
             if v not in kept:
                 keep_run(v, work)
 
+def start_run(batch, base, net, results):
+    """start-quiet and start-story, step by step on one Loki. Eat Me is closed all the time."""
+    story = VARIANTS[batch[0]][3] == 'start-story'
+    H.clean(net)
+    H.d('network', 'create', '--internal', net)
+    loki = start_shared(base, net, set())
+    works, seen = {v: os.path.join(base, v) for v in batch}, {v: [] for v in batch}
+    try:
+        for v, work in works.items():
+            os.makedirs(work, exist_ok=True)
+            os.chmod(work, 0o755)
+            text = prepare(v, work, 'on', 'new', hours=(180, 300))
+            if not story:   # shorter windows, in the shipped order, so that "old" is minutes and not half a day
+                with open(work + '/' + RULES) as f:
+                    rule = f.read()
+                H.write(work + '/' + RULES, H.cut(rule, '[12h]', '[20m]').replace('[13h]', '[40m]'))
+            start_grafana(v, work, net, text, start_stand_ins(v, work, net))
+        up = {v: wait_up(v, net) for v in batch}
+        since, sent = routed_all(batch, up), time.time()
+        # (lines, seconds until the look): nothing stuck; three stuck; over; the next one; one more while it is open
+        steps = [(START_QUIET, 210), ([dsp(21, 0)] + [hub(n, 600) for n in (30, 31, 32)] + [dsp(30, 500, 'Order %s ADMIN FORCE New -> Initializing')], 180)]
+        if story:
+            steps += [([dsp(n, 0) for n in (30, 31, 32)], 240), ([hub(33, 600)], 180), ([hub(34, 600)], 1980)]
+        for entries, wait in steps:
+            pushed = time.time()
+            push(loki, entries)
+            print('batch', batch, ': %d lines pushed, waiting %d s' % (len(entries), wait))
+            time.sleep(wait)
+            for v, work in works.items():
+                seen[v].append((len(rings(work).get('start', [])), any(a['labels'].get('alertname') == CHAT_START for a in chat(work))))
+        for v, work in works.items():
+            if v in since: show(v, since[v], sent)
+            if not up[v] or not H.running(name_of(v, 'grafana')):
+                results[v] = ([start_failure(v)], [])
+                continue
+            got, n = rings(work), [s[0] for s in seen[v]]
+            bad = rule_faults(v, net, 'new', 'start') + phone_faults(work, got) + who_rang(got, {'start'})
+            if n[0] or seen[v][0][1]: bad.append('rung with nothing stuck')
+            if n[1] - n[0] != 1: bad.append('three stuck orders: %d rings' % (n[1] - n[0]))
+            if not seen[v][1][1]: bad.append('our chat did not hear of the stuck orders')
+            says = max([m.get('message', '').count('no courier is being asked') for m in got.get('start', [])] or [0])
+            if says > 1: bad.append('one ring says it %d times' % says)
+            if '00000000-0000-4000' in json.dumps(received(work, 'person')): bad.append('a phone message holds an order number')
+            table = table_of(got)
+            if story:
+                if n[2] != n[1]: bad.append('rung again although it was over')
+                if n[3] - n[2] != 1: bad.append('the next stuck order did not ring anew')
+                if n[4] - n[3] != 1: bad.append('an order stuck while the first is open was not told in 33 minutes' if n[4] == n[3] else
+                                                'an order stuck while the first is open: %d rings' % (n[4] - n[3]))
+                else: table.append('  told %.1f minutes after it was stuck' % ((float(sorted(os.listdir(work + '/out/person'))[-1].split('-')[0]) - pushed) / 60))
+            results[v] = (bad, table)
+    finally:
+        for v, work in works.items():
+            keep_run(v, work)
+
 def phases(v, base, net, results):
     """switch-on and way-back: one database, Grafana made again between steps."""
     H.clean(net)
@@ -1252,6 +1359,10 @@ def main():
         mine = [v for v in names if mode(v) == 'short-blind']
         for n in range(0, len(mine), a.batch):
             short_blind(mine[n:n + a.batch], folder('short-blind-%d' % n), net, results)
+        for scenario in ('start-quiet', 'start-story'):
+            mine = [v for v in names if mode(v) == scenario]
+            for n in range(0, len(mine), a.batch):
+                start_run(mine[n:n + a.batch], folder('%s-%d' % (scenario, n)), net, results)
         for v in [v for v in names if mode(v) in ('switch', 'back')]:
             phases(v, folder(v + '-run'), net, results)
         for v in [v for v in names if mode(v) == 'badname']:

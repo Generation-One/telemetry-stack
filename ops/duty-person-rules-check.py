@@ -34,7 +34,7 @@ RULES = os.environ.get('RULES_PATH', '/etc/grafana/provisioning/alerting/local-p
 URLS = {'prometheus': 'http://prometheus:9090/api/v1/query', 'P8E80F9AEF21F6940': 'http://loki:3100/loki/api/v1/query'}
 LOKI_UID = 'P8E80F9AEF21F6940'
 EMPTY_IS_FINE = ('local-person-blind',)   # the one Prometheus query that answers nothing while all is well
-NINE = 9
+WANTED = 10
 
 COOP_DISCOVERY_URL = os.environ.get('COOP_DISCOVERY_URL', 'https://merchant-mt.generation.one/api/discovery')
 EATME_TENANT = os.environ.get('EATME_TENANT', 'eatme')
@@ -430,8 +430,8 @@ def main(argv=None):
     got = docker('exec', G, 'cat', RULES)
     found = rules(got.stdout if got.returncode == 0 else '')
     red = []
-    if len(found) < NINE:
-        red.append('%d person rules found, %d wanted (%s)' % (len(found), NINE, redact_text(got.stderr) or redact_text(RULES)))
+    if len(found) < WANTED:
+        red.append('%d person rules found, %d wanted (%s)' % (len(found), WANTED, redact_text(got.stderr) or redact_text(RULES)))
     if found:
         stale = not_loaded()
         if stale:

@@ -11,6 +11,8 @@ deleteRules:
   - orgId: 1
     uid: local-person-money-order
   - orgId: 1
+    uid: local-person-order-not-started
+  - orgId: 1
     uid: local-person-money-stripe
   - orgId: 1
     uid: local-person-money-coop-record
@@ -26,6 +28,8 @@ deleteRules:
     uid: local-chat-stripe-catchup
   - orgId: 1
     uid: local-chat-signed-record
+  - orgId: 1
+    uid: local-chat-order-not-started
   - orgId: 1
     uid: local-chat-check-money-order
   - orgId: 1
